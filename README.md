@@ -12,11 +12,18 @@ Needs Python 3.12 and Docker.
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 docker compose up -d --wait
-export DATABASE_URL=postgresql+psycopg://compliance:compliance@localhost:5432/compliance
+cp .env.example .env
+```
+
+Put your key from https://platform.claude.com/settings/keys in `.env` as `ANTHROPIC_API_KEY`. Git ignores that file.
+The app does not read `.env` by itself, so load it in every new terminal, then create the tables:
+
+```bash
+set -a; . ./.env; set +a
 alembic upgrade head
 ```
 
-Claude credentials: `export ANTHROPIC_API_KEY=...`. Without one the service still runs, but every document is
+Without a key the service still runs, but every document is
 sent to a person as "could not verify".
 
 ## Seed
@@ -90,6 +97,7 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
   that state their disciplinary history in words are handled.
 - **Tamper-evident, not tamper-proof.** Triggers block edits and the chain exposes partial ones, but a database
   owner could cut the tail or rewrite everything. Save `head_hash` from `/verify-chain` somewhere they cannot write.
+- **Document text is sent to the Claude API.** Check that your client agreements and data policy allow it.
 - **No authentication.** Evidence records the uploader as `unauthenticated`. Do not expose this service as is.
 - **Human decisions are recorded as pending only.** There is no endpoint to resolve them yet.
 - **Source values are whatever the uploader typed**, and are logged as unverified.
