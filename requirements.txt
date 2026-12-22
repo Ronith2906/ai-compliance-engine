@@ -1,0 +1,11 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+alembic==1.14.0
+psycopg[binary]==3.2.3
+pydantic==2.10.4
+anthropic==0.42.0
+# anthropic 0.42 passes a `proxies` argument that httpx 0.28 removed.
+httpx==0.27.2
+pypdf==5.1.0
+python-multipart==0.0.20
