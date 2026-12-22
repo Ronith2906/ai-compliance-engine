@@ -148,8 +148,8 @@ def _run(
         )
 
     expected = [w.name for w in WORKERS if result.document_type in w.document_types]
-    worker_results = run_workers(WorkerInput(result.document_type, result.figures, source_values))
-    facts: dict[str, Any] = {"document_type": result.document_type, **result.facts}
+    worker_results = run_workers(WorkerInput(result.document_type, result.figures, source_values, text, data))
+    facts: dict[str, Any] = {"document_type": result.document_type}
     with sessions.begin() as s:
         for wr in worker_results:
             output = canonical(asdict(wr))

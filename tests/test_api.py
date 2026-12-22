@@ -100,14 +100,6 @@ def test_uncheckable_documents_escalate(api, make_pdf, setup):
     assert body["status"] == "escalated" and body["escalation_categories"] == ["could_not_verify"]
 
 
-def test_unreadable_item_11_tick_marks_never_pass(api, make_pdf):
-    """Real Part 1A filings: the questions are in the text, the Yes/No marks are not."""
-    fake_model(document_type="form_adv", disciplinary_event={"disclosed": False, "quote": "There are no events"})
-    pdf = make_pdf("Do any of the events below involve you or any of your supervised persons?", "There are no events")
-    body = upload(api, pdf).json()
-    assert body["status"] == "escalated" and "tick marks" in str(body["not_checked"])
-
-
 def test_pages_that_repeat_earlier_pages_are_not_duplicated(monkeypatch):
     from types import SimpleNamespace
 

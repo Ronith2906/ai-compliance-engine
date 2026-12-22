@@ -6,10 +6,12 @@ app/playbook/conditions.py so rules can use it. The pipeline logs and merges res
 generically. Workers must not touch the database.
 """
 
+import re
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, localcontext
 
+from app.agents.form_adv import read_item_11
 from app.agents.types import Finding, WorkerInput, WorkerResult
 
 
@@ -118,6 +120,46 @@ class MathCheckWorker(Worker):
         return WorkerResult(self.name, {}, [Finding(item, "not_checked", {"needed": needed})])
 
 
+class DisciplinaryWorker(Worker):
+    """Decides whether a Form ADV discloses a disciplinary event.
+
+    Part 1A: the Item 11 tick marks, read from the PDF. Brochures: the sentence intake
+    quoted. Either source can establish an event; a clean record needs better proof,
+    because it is what lets a filing pass."""
+
+    name = "disciplinary_check"
+    document_types = frozenset({"form_adv"})
+
+    def run(self, data: WorkerInput) -> WorkerResult:
+        claim = data.figures.get("disciplinary_event")
+        item_11 = read_item_11(data.pdf, data.text)
+        yes = [q for q, a in item_11.answers.items() if a == "yes"]
+        claimed_yes = bool(claim and claim["value"])
+        findings = []
+        if item_11.present and item_11.problem:
+            findings.append(
+                Finding("Form ADV Item 11", "not_checked",
+                        {"needed": f"a person to read the Yes/No marks: {item_11.problem}"})
+            )
+        detail = {"item_11_yes": yes, "item_11_answers": item_11.answers, "quote": claim and claim["quote"]}
+        if yes or claimed_yes:
+            findings.append(Finding("disciplinary history", "compared", detail | {"disclosed": True}))
+            return WorkerResult(self.name, {"disciplinary_event_disclosed": True}, findings)
+        if item_11.present:
+            if item_11.problem:
+                return WorkerResult(self.name, {}, findings)
+        elif not (claim and _states_none(claim["quote"])):
+            needed = "a statement in the document that there are, or are not, disciplinary events"
+            return WorkerResult(self.name, {}, [Finding("disciplinary history", "not_checked", {"needed": needed})])
+        findings.append(Finding("disciplinary history", "compared", detail | {"disclosed": False}))
+        return WorkerResult(self.name, {"disciplinary_event_disclosed": False}, findings)
+
+
+def _states_none(quote: str) -> bool:
+    words = quote.casefold().replace("no contest", "")
+    return "?" not in words and re.search(r"\b(no|not|none|never|neither)\b", words) is not None
+
+
 def _plain(value: Decimal) -> str:
     return format(value, "f")  # never exponent notation
 
@@ -126,7 +168,7 @@ def _key(name: str) -> str:
     return " ".join(name.split()).casefold()
 
 
-WORKERS: list[Worker] = [MathCheckWorker()]
+WORKERS: list[Worker] = [MathCheckWorker(), DisciplinaryWorker()]
 
 
 def run_workers(data: WorkerInput, workers: list[Worker] | None = None) -> list[WorkerResult]:

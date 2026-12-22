@@ -1,6 +1,6 @@
 import os
 
-ENGINE_VERSION = "1.0.0"
+ENGINE_VERSION = "1.1.0"
 # Alias-free model ID; the ID the API reports back is what gets logged per run.
 INTAKE_MODEL = os.environ.get("INTAKE_MODEL", "claude-sonnet-5-6")
 MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))

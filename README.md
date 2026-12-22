@@ -93,8 +93,8 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
 
 ## Limits to know before production
 
-- **Form ADV Part 1A always goes to a person.** Its Yes/No answers are images, which pypdf cannot read. Brochures
-  that state their disciplinary history in words are handled.
+- **Form ADV Item 11** Yes/No marks are read from the PDF by exact match, with no AI. All 25 answers must be found
+  where the form should have them. Printed-and-scanned copies, or a future change to the SEC's form, go to a person.
 - **Tamper-evident, not tamper-proof.** Triggers block edits and the chain exposes partial ones, but a database
   owner could cut the tail or rewrite everything. Save `head_hash` from `/verify-chain` somewhere they cannot write.
 - **Document text is sent to the Claude API.** Check that your client agreements and data policy allow it.

@@ -76,7 +76,6 @@ class IntakeResult:
     document_type: str
     as_of_date: str | None = None
     figures: dict[str, Any] = field(default_factory=dict)
-    facts: dict[str, Any] = field(default_factory=dict)
     rejected: list[dict[str, str]] = field(default_factory=list)
     model: str | None = None
     prompt_version: str = PROMPT_VERSION
@@ -174,28 +173,11 @@ def check_output(out: IntakeOutput, text: str, model: str | None) -> IntakeResul
         result.figures["positions"] = rows
     if out.document_type == "form_adv" and out.disciplinary_event:
         event = out.disciplinary_event
-        problem = None
-        if not _present(event.quote, haystack):
-            problem = "quote not found in the document"
-        elif not event.disclosed:
-            problem = _clean_record_problem(event.quote, haystack)
-        if problem is None:
+        if _present(event.quote, haystack):
             result.figures["disciplinary_event"] = {"value": event.disclosed, "quote": mask(event.quote)}
-            result.facts["disciplinary_event_disclosed"] = event.disclosed
         else:
-            result.rejected.append({"item": "disciplinary_event", "reason": problem})
+            result.rejected.append({"item": "disciplinary_event", "reason": "quote not found in the document"})
     return result
-
-
-def _clean_record_problem(quote: str, haystack: str) -> str | None:
-    """A clean disciplinary record lets a filing pass, so the model's word is not enough."""
-    if re.search(r"do\s+any\s+of\s+the\s+events\s+below\s+involve\s+you", haystack):
-        # Form ADV Part 1A draws its Yes/No answers as images; the text has only the questions.
-        return "Item 11 answers are tick marks that cannot be read from the text; check them in the PDF"
-    words = _fold(quote).replace("no contest", "")
-    if "?" in words or not re.search(r"\b(no|not|none|never|neither)\b", words):
-        return "quote does not state that there are no events"
-    return None
 
 
 def _fold(s: str) -> str:

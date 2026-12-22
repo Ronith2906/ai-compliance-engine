@@ -16,6 +16,8 @@ class WorkerInput:
     document_type: str
     figures: dict[str, Any]  # figures the intake agent extracted, quotes already checked
     source_values: dict[str, Any]
+    text: str = ""
+    pdf: bytes = b""
 
 
 @dataclass(frozen=True)
