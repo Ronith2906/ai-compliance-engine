@@ -8,11 +8,11 @@ import os
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pypdf import PdfReader
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.intake import IntakeResult
@@ -90,15 +90,57 @@ def process(
         }
     except Exception as exc:
         log.exception("pipeline failed for document %s", document_id)
-        reason = {"category": "could_not_verify", "item": "pipeline", "reason": type(exc).__name__}
         with sessions.begin() as s:
-            s.get_one(Document, document_id).status = "failed"
-            s.add(HumanDecision(document_id=document_id, assigned_to=DEFAULT_ROLE, reasons=[reason]))
-            s.flush()
-            EvidenceStore(s).append(
-                "pipeline_failed", {"error": type(exc).__name__, "assigned_to": [DEFAULT_ROLE]}, document_id
-            )
+            _fail(s, document_id, type(exc).__name__)
         raise PipelineFailed(document_id) from exc
+
+
+def _fail(session: Session, document_id: uuid.UUID, error: str) -> None:
+    """Send an unfinished document to a person. A finished one is left alone, so a late
+    error can never overwrite a decision."""
+    document = lock_document(session, document_id)
+    if document.status != "processing":
+        return
+    document.status = "failed"
+    reason = {"category": "could_not_verify", "item": "pipeline", "reason": error}
+    decision_ids = _open_decisions(session, document_id, {DEFAULT_ROLE: [reason]})
+    EvidenceStore(session).append(
+        "pipeline_failed",
+        {"error": error, "assigned_to": [DEFAULT_ROLE], "human_decision_ids": decision_ids},
+        document_id,
+    )
+
+
+def lock_document(session: Session, document_id: uuid.UUID) -> Document:
+    """Lock order everywhere: document, then its decisions, then the evidence chain."""
+    return session.scalars(
+        select(Document).where(Document.id == document_id).with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one()
+
+
+def _open_decisions(session: Session, document_id: uuid.UUID, reasons_by_role: dict[str, Any]) -> dict[str, str]:
+    ids = {}
+    for role, reasons in reasons_by_role.items():
+        ids[role] = uuid.uuid4()
+        session.add(HumanDecision(id=ids[role], document_id=document_id, assigned_to=role, reasons=reasons))
+    session.flush()
+    return {role: str(i) for role, i in ids.items()}
+
+
+def recover_interrupted(sessions: sessionmaker[Session], older_than: timedelta = timedelta(hours=1)) -> int:
+    """A killed process leaves a document "processing" with nobody assigned. Find those
+    that cannot still be running and send them to a person."""
+    with sessions() as s:
+        stale = list(
+            s.scalars(
+                select(Document.id).where(Document.status == "processing", Document.created_at < func.now() - older_than)
+            )
+        )
+    for document_id in stale:
+        with sessions.begin() as s:
+            _fail(s, document_id, "Interrupted")
+    return len(stale)
 
 
 def _run(
@@ -172,13 +214,17 @@ def _run(
     inputs = canonical({"as_of": as_of, "facts": facts, "rules": rules, "gaps": gaps})
     decision = decide(inputs)
     with sessions.begin() as s:
-        s.get_one(Document, document_id).status = decision["status"]
-        for role, reasons in decision["reasons_by_role"].items():
-            s.add(HumanDecision(document_id=document_id, assigned_to=role, reasons=reasons))
-        s.flush()
+        document = lock_document(s, document_id)
+        if document.status != "processing":
+            raise RuntimeError("the document was closed while it was being processed")
+        document.status = decision["status"]
+        decision_ids = _open_decisions(s, document_id, decision["reasons_by_role"])
         entry = EvidenceStore(s).append(
             "supervisor_decided",
-            {"engine_version": ENGINE_VERSION, "inputs": inputs, "decision": decision},
+            {
+                "engine_version": ENGINE_VERSION, "inputs": inputs, "decision": decision,
+                "human_decision_ids": decision_ids,
+            },
             document_id,
         )
         head = {"seq": entry.seq, "hash": entry.entry_hash}
@@ -191,6 +237,7 @@ def _run(
         "summary": summarise(decision),
         "escalation_categories": decision["escalation_categories"],
         "assigned_to": decision["assigned_to"],
+        "human_decision_ids": decision_ids,
         "document_type": result.document_type,
         "document_as_of_date": result.as_of_date,
         "playbook": playbook_name,
@@ -237,7 +284,8 @@ def _short(value: Any) -> str:
 
 def replay(session: Session, document_id: uuid.UUID) -> dict[str, Any] | None:
     """Rebuild the decision from evidence alone and run the supervisor again.
-    Claude is never called. Matching proves the logic, not that the PDF was read correctly."""
+    Claude is never called. Matching proves the logic, not that the PDF was read correctly.
+    The session must be REPEATABLE READ: evidence and tables have to be read at one moment."""
     store = EvidenceStore(session)
     entries = store.entries_for(document_id)
     if not entries:
@@ -258,9 +306,11 @@ def replay(session: Session, document_id: uuid.UUID) -> dict[str, Any] | None:
         except Exception as exc:  # tampered or incompatible inputs must still be displayable
             log.warning("replay of %s failed: %s", document_id, exc)
     report = store.inspect()
-    decisions = session.scalars(
+    decisions = list(session.scalars(
         select(HumanDecision).where(HumanDecision.document_id == document_id).order_by(HumanDecision.assigned_to)
-    )
+    ))
+    signed = {e.payload["decision_id"]: e.payload for e in entries if e.event_type == "human_decided"}
+    status = session.scalar(select(Document.status).where(Document.id == document_id))
     return {
         "document_id": str(document_id),
         "document": events.get("document_received"),
@@ -270,12 +320,43 @@ def replay(session: Session, document_id: uuid.UUID) -> dict[str, Any] | None:
         "original_decision": decided and decided["decision"],
         "recomputed_decision": recomputed,
         "supervisor_decision_reproduced": decided is not None and recomputed == decided["decision"],
+        "document_status": status,
+        "human_decisions_match_evidence": _decisions_match(events, signed, decisions, status),
         "engine_version": {"original": decided and decided["engine_version"], "current": ENGINE_VERSION},
         "human_decisions": [
             {
-                "assigned_to": d.assigned_to, "status": d.status, "reasons": d.reasons, "decided_by": d.decided_by,
-                "decision": d.decision, "rationale": d.rationale, "decided_at": d.decided_at,
+                "id": str(d.id), "assigned_to": d.assigned_to, "status": d.status, "reasons": d.reasons,
+                "decided_by": d.decided_by, "decision": d.decision, "rationale": d.rationale,
+                "manual_check": d.manual_check, "decided_at": d.decided_at,
             }
             for d in decisions
         ],
     }
+
+
+def _decisions_match(
+    events: dict[str, Any], signed: dict[str, Any], decisions: list[HumanDecision], status: str | None
+) -> bool:
+    """Do the working tables still say what the evidence says about people's decisions?"""
+    opened = events.get("supervisor_decided") or events.get("pipeline_failed") or {}
+    roles = sorted((opened.get("decision") or opened).get("assigned_to", []))
+    if sorted(d.assigned_to for d in decisions) != roles:
+        return False
+    for d in decisions:
+        record = signed.get(str(d.id))
+        table = {
+            "assigned_to": d.assigned_to, "reviewer_id": d.reviewer_id, "reviewer_name": d.decided_by,
+            "decision": d.decision, "rationale": d.rationale, "manual_check": d.manual_check,
+            "decided_at": d.decided_at,
+        }
+        if (d.status == "decided") != (record is not None):
+            return False
+        if record and canonical(table) != {k: record.get(k) for k in table}:
+            return False
+    if len(signed) != sum(d.status == "decided" for d in decisions):
+        return False
+    if signed:
+        expected = list(signed.values())[-1]["document_status"]
+    else:
+        expected = "failed" if "pipeline_failed" in events else opened.get("decision", {}).get("status", "processing")
+    return status == expected

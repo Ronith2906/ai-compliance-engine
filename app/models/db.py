@@ -76,7 +76,9 @@ class Document(Base):
     source_values: Mapped[dict[str, Any]]
     document_type: Mapped[str | None] = mapped_column(String(50))
     playbook_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("playbooks.id"))
-    status: Mapped[str] = mapped_column(String(20))  # processing | passed | escalated | failed
+    # processing | passed | escalated | failed, and once every role has decided:
+    # accepted | accepted_unverified | rejected
+    status: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = _created()
 
 
@@ -94,8 +96,22 @@ class AgentRun(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class Reviewer(Base):
+    """A named person who may sign off. Deactivated, never deleted."""
+
+    __tablename__ = "reviewers"
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(String(200))
+    roles: Mapped[list[Any]]
+    token_sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = _created()
+
+
 class HumanDecision(Base):
-    """An item waiting for a person. Decision columns stay null until one decides."""
+    """An item waiting for a person. It can go from pending to decided exactly once
+    (enforced by a trigger), and then never changes."""
 
     __tablename__ = "human_decisions"
 
@@ -104,9 +120,11 @@ class HumanDecision(Base):
     assigned_to: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     reasons: Mapped[list[Any]]
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reviewers.id"))
     decided_by: Mapped[str | None] = mapped_column(String(200))
     decision: Mapped[str | None] = mapped_column(String(50))
     rationale: Mapped[str | None] = mapped_column(Text)
+    manual_check: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
 
