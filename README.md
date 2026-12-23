@@ -111,7 +111,7 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 - `accepted` means "I reviewed the listed reasons and accept the document despite them". `rejected` means it is not
   acceptable. It does not claim a problem was proven.
 - `document_sha256` states which file you looked at (`shasum -a 256 file.pdf`).
-- `manual_check` is required to accept anything the system could not check: what you checked, and against what.
+- `manual_check` is required to accept anything the system could not check, or numbers that changed: what you checked, and against what.
 - Every role decides separately, even after a rejection. One person may hold several roles, and evidence notes it.
 - When all have decided the document becomes `rejected` if anyone rejected it, `accepted_unverified` if something was
   never checked by the system, or `accepted`. Until then it stays `escalated` or `failed`.
@@ -130,6 +130,11 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   *not* in effect and older versions do not come back, so always store the successor.
 - **Nothing passes unchecked.** A missing number, an unreadable page, a model failure or an unknown document
   type escalates as `could_not_verify`, separate from `rule_breach`.
+- **Changed numbers go to a person.** If the same document (same file, or same readable text) was also uploaded with
+  different `source_values`, it escalates as `source_values_changed`, even if every rule passes. Leaving a number out
+  counts; adding a missing one does not. It goes to the Compliance Officer and to any role whose rule was broken on
+  another upload, and accepting needs a `manual_check`: which number is right, and the source. Once accepted, the
+  same numbers can be sent again without a new flag. Other uploads stay as they are and still need their own decision.
 - **Figures need proof.** Each extracted number needs a verbatim quote that is in the PDF text and contains it.
   That proves the number is in the document, not that it is the right number.
 - Every role in `assigned_to` gets its own pending item. One person's sign-off does not cover another's.
@@ -147,9 +152,13 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
   owner could cut the tail or rewrite everything. Save `head_hash` from `/verify-chain` somewhere they cannot write.
 - **Document text is sent to the Claude API.** Check that your client agreements and data policy allow it.
 - **Serve it over HTTPS only.** Put a reverse proxy in front. Over plain HTTP anyone on the network can copy a token.
-- **A pass is not reviewed by a second person.** The uploader types the numbers a document is compared with, so they
-  could upload the same file with different numbers until it passes. Every attempt is on record and linked by
-  `previous_document_ids`, but nothing blocks it yet.
+- **A pass is not reviewed by a second person.** Changed numbers are caught (see above), false ones are not: an
+  uploader can type the document's own number the first time and pass. Only numbers from an independent source, such
+  as a feed from your administrator or custodian, fix that.
+- A re-upload is matched by file or by text. Retyping the document, printing it to a new PDF, or a future change in
+  how text is read can avoid the match. If every earlier upload used the same numbers, a rejected or failed document
+  can be uploaded again and pass.
+- An uploader's own replay shows the numbers used on other uploads of the same document.
 - **One deployment per customer.** Roles and the evidence log are shared by everyone in a deployment.
 - **No rate limit.** Each upload can cost one Claude call. Set a spend limit on your API key.
 - **Access logs** (who opened what, and refused requests) go to standard output. Unlike the evidence log they are not
@@ -160,7 +169,7 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
   with any role, and one person with two accounts defeats the self-review rule. Never share a token.
 - The PDF itself is not stored, only its text and SHA-256. Reviewers state which file they opened. Keep your originals.
 - Because decisions cannot be deleted, neither can the document row they belong to. To honour a deletion request,
-  blank its `text`.
+  blank its `text` and leave `text_sha256`.
 - **Source values are whatever the uploader typed**, and are logged as unverified.
 - Each document is checked against one playbook, chosen by its type.
 - Evidence cannot be erased. Full text stays in `documents`, but file names, position names and short quotes are

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import decisions
 from app.agents.intake import run_intake
+from app.agents.workers import position_key
 from app.auth import AUDIT, Refused, may_view, require
 from app.config import MAX_UPLOAD_BYTES
 from app.evidence.store import EvidenceStore, canonical
@@ -62,7 +63,10 @@ def parse_source_values(raw: str) -> dict[str, Any]:
     try:
         # Decimal, so a value is never rounded through a binary float before it is logged.
         data = json.loads(raw, parse_float=Decimal, parse_constant=no_constants, object_pairs_hook=no_duplicates)
-        return SourceValues.model_validate(data).model_dump(exclude_none=True)
+        values = SourceValues.model_validate(data).model_dump(exclude_none=True)
+        if len({position_key(n) for n in values["prior_positions"]}) != len(values["prior_positions"]):
+            raise ValueError("the same position is listed twice (capitals and spacing are ignored)")
+        return values
     except ValidationError as exc:
         detail = [{"field": ".".join(map(str, e["loc"])), "problem": e["msg"]} for e in exc.errors()]
         raise HTTPException(422, {"source_values": detail}) from None

@@ -78,8 +78,8 @@ class MathCheckWorker(Worker):
         # Later duplicates must not hide earlier ones, so a repeated name is unusable.
         by_name: dict[str, list] = {}
         for p in current:
-            by_name.setdefault(_key(p["name"]), []).append(p)
-        prior_by_name = {_key(k): (k, v) for k, v in priors.items()}
+            by_name.setdefault(position_key(p["name"]), []).append(p)
+        prior_by_name = {position_key(k): (k, v) for k, v in priors.items()}
 
         for key in sorted(by_name.keys() | prior_by_name.keys()):
             rows = by_name.get(key, [])
@@ -164,7 +164,7 @@ def _plain(value: Decimal) -> str:
     return format(value, "f")  # never exponent notation
 
 
-def _key(name: str) -> str:
+def position_key(name: str) -> str:
     return " ".join(name.split()).casefold()
 
 

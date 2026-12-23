@@ -18,6 +18,8 @@ from app.auth import Refused, authenticate
 from app.evidence.store import EvidenceStore, canonical
 from app.models.db import Document, EvidenceEntry, HumanDecision, User
 from app.pipeline import lock_document, summarise
+from app.resubmissions import other_uploads
+from app.supervisor.engine import VALUES_CHANGED
 
 log = logging.getLogger(__name__)
 _OPENING_EVENTS = ("supervisor_decided", "pipeline_failed")
@@ -58,6 +60,8 @@ def detail(session: Session, user: User, decision_id: uuid.UUID) -> dict[str, An
     siblings = _siblings(session, document.id)
     entries = EvidenceStore(session).entries_for(document.id)
     opening = next((e for e in entries if e.event_type in _OPENING_EVENTS), None)
+    others = other_uploads(session, document.id)
+    names = dict(session.execute(select(User.id, User.name).where(User.id.in_({d.uploaded_by for d in others}))).all())
     supervisor = (opening.payload.get("decision") if opening else None) or {}
     return _item(session, user, decision, document, opening, siblings) | {
         "rules": supervisor.get("rules", []),
@@ -65,6 +69,14 @@ def detail(session: Session, user: User, decision_id: uuid.UUID) -> dict[str, An
         "checks": [f for e in entries if e.event_type == "worker_completed" for f in e.payload["findings"]],
         "source_values": document.source_values,
         "source_provenance": "caller-supplied, unverified",
+        # Live, so someone deciding an older upload can see that a newer one exists.
+        "other_uploads_of_this_document": [
+            {
+                "document_id": str(d.id), "document_status": d.status, "received_at": d.created_at,
+                "uploaded_by": names.get(d.uploaded_by), "source_values": d.source_values,
+            }
+            for d in others
+        ],
     }
 
 
@@ -95,12 +107,12 @@ def decide(
         raise Refused(422, "rationale must not be blank")
     if document_sha256.strip().lower() != document.sha256:
         raise Refused(422, "document_sha256 does not match; you may have opened a different file")
-    unverified = [r["item"] for r in row.reasons if r["category"] == "could_not_verify"]
-    if decision == "accepted" and unverified and not manual_check:
+    by_hand = [r["item"] for r in row.reasons if r["category"] in ("could_not_verify", VALUES_CHANGED)]
+    if decision == "accepted" and by_hand and not manual_check:
         raise Refused(
             422,
-            {"message": "these were never checked by the system; say in manual_check what you checked, "
-                        "and against what, or reject", "items": unverified},
+            {"message": "the system could not settle these; say in manual_check what you checked and against what "
+                        "(for changed numbers: which is right, and the source), or reject", "items": by_hand},
         )
 
     own_upload = document.uploaded_by == reviewer.id
@@ -172,8 +184,12 @@ def _independence(session: Session, reviewer: User, document: Document) -> str:
     if document.uploaded_by == reviewer.id:
         return "NOT INDEPENDENT: the reviewer uploaded this document"
     if session.get_one(User, document.uploaded_by).kind == "system":
-        return "uploaded by a system; the person behind it is unknown"
-    return "the reviewer's account differs from the uploader's"
+        text = "uploaded by a system; the person behind it is unknown"
+    else:
+        text = "the reviewer's account differs from the uploader's"
+    if any(d.uploaded_by == reviewer.id for d in other_uploads(session, document.id)):
+        text += "; the reviewer also uploaded this same document separately"
+    return text
 
 
 def _siblings(session: Session, document_id: uuid.UUID) -> list[HumanDecision]:

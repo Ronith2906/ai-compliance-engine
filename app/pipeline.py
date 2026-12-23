@@ -24,7 +24,8 @@ from app.config import ENGINE_VERSION
 from app.evidence.store import EvidenceStore, canonical, row_hash_ok
 from app.models.db import AgentRun, Document, HumanDecision, Playbook
 from app.playbook.repository import applicable_rules
-from app.supervisor.engine import DEFAULT_ROLE, decide
+from app.resubmissions import compare_source_values
+from app.supervisor.engine import DEFAULT_ROLE, VALUES_CHANGED, changed_reasons, decide
 from app.users import roles_nobody_can_accept_for
 
 log = logging.getLogger(__name__)
@@ -124,11 +125,16 @@ def _fail(session: Session, document_id: uuid.UUID, error: str) -> None:
     if document.status != "processing":
         return
     document.status = "failed"
-    reason = {"category": "could_not_verify", "item": "pipeline", "reason": error}
-    decision_ids = _open_decisions(session, document_id, {DEFAULT_ROLE: [reason]})
+    changed = compare_source_values(session, document_id)
+    reasons = changed_reasons(changed)
+    reasons.setdefault(DEFAULT_ROLE, []).append({"category": "could_not_verify", "item": "pipeline", "reason": error})
+    decision_ids = _open_decisions(session, document_id, reasons)
     EvidenceStore(session).append(
         "pipeline_failed",
-        {"error": error, "assigned_to": [DEFAULT_ROLE], "human_decision_ids": decision_ids},
+        {
+            "error": error, "assigned_to": sorted(reasons), "human_decision_ids": decision_ids,
+            "source_values_changed": changed,
+        },
         document_id,
     )
 
@@ -174,11 +180,14 @@ def _run(
     if text_problem:
         gaps.append({"item": "document text", "reason": text_problem})
     with sessions.begin() as s:
-        s.get_one(Document, document_id).text = text
+        document = s.get_one(Document, document_id)
+        document.text = text
+        text_sha256 = hashlib.sha256(text.encode()).hexdigest()
+        document.text_sha256 = text_sha256 if text else None
         s.flush()
         EvidenceStore(s).append(
             "text_extracted",
-            {"text_sha256": hashlib.sha256(text.encode()).hexdigest(), "characters": len(text), "problem": text_problem},
+            {"text_sha256": text_sha256, "characters": len(text), "problem": text_problem},
             document_id,
         )
 
@@ -233,7 +242,12 @@ def _run(
     if len(worker_results) != len(expected):
         raise RuntimeError("a worker did not report")
 
-    inputs = canonical({"as_of": as_of, "facts": facts, "rules": rules, "gaps": gaps})
+    # In its own transaction, after this upload's own hashes and numbers are committed.
+    with sessions() as s:
+        changed = compare_source_values(s, document_id)
+    inputs = canonical(
+        {"as_of": as_of, "facts": facts, "rules": rules, "gaps": gaps, "source_values_changed": changed}
+    )
     decision = decide(inputs)
     with sessions.begin() as s:
         document = lock_document(s, document_id)
@@ -291,6 +305,8 @@ def summarise(decision: dict[str, Any]) -> str:
             parts.append(f"{r['rule_id']} fired ({values}; rule: {r['condition']})")
     if "rule_conflict" in decision["escalation_categories"]:
         parts.append("rules of equal precedence disagree")
+    if VALUES_CHANGED in decision["escalation_categories"]:
+        parts.append("this document was also uploaded with different source values")
     if decision["not_checked"]:
         parts.append(f"{len(decision['not_checked'])} item(s) could not be checked")
     return f"Sent to {', '.join(decision['assigned_to'])}: {'; '.join(parts)}."

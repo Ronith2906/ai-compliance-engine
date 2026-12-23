@@ -9,6 +9,7 @@ How conflicts work:
   condition, where it carries an approver.
 - A conflict within one tier cannot be settled by precedence, so it goes to a person.
 - Anything that could not be checked goes to a person as well.
+- So does a document that was also checked against different numbers.
 """
 
 from itertools import groupby
@@ -17,11 +18,13 @@ from typing import Any
 from app.playbook.conditions import ConditionError, evaluate, fields_of, parse_condition
 
 DEFAULT_ROLE = "Compliance Officer"
+VALUES_CHANGED = "source_values_changed"
 
 
 def decide(inputs: dict[str, Any]) -> dict[str, Any]:
     """Inputs are JSON-safe so they can be logged and replayed exactly:
-    rules (snapshots), facts, as_of (YYYY-MM-DD), gaps ([{item, reason}])."""
+    rules (snapshots), facts, as_of (YYYY-MM-DD), gaps ([{item, reason}]),
+    source_values_changed (from app.resubmissions; absent in evidence from before 1.2.0)."""
     facts, as_of = inputs["facts"], inputs["as_of"]
     not_checked = [dict(g) for g in inputs["gaps"]]
     results = []
@@ -90,11 +93,16 @@ def decide(inputs: dict[str, Any]) -> dict[str, Any]:
     for gap in not_checked:
         reasons.setdefault(DEFAULT_ROLE, []).append({"category": "could_not_verify", **gap})
 
+    changed = changed_reasons(inputs.get("source_values_changed") or {})
+    for role, items in changed.items():
+        reasons.setdefault(role, []).extend(items)
+
     breach = any(r["action"]["type"] != "pass" for r in fired)
     categories = [
         name
         for name, present in (
             ("rule_breach", breach), ("rule_conflict", ties), ("could_not_verify", bool(not_checked)),
+            (VALUES_CHANGED, bool(changed)),
         )
         if present
     ]
@@ -106,6 +114,23 @@ def decide(inputs: dict[str, Any]) -> dict[str, Any]:
         "rules": results,
         "not_checked": not_checked,
     }
+
+
+def changed_reasons(changed: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
+    """Worded neutrally: most of these are honest corrections."""
+    reasons = []
+    for change in changed.get("changes", []):
+        values = list(dict.fromkeys(o["value"] for o in change["others"]))
+        reasons.append(
+            {
+                "category": VALUES_CHANGED,
+                "item": change["item"],
+                "reason": f"this document was also checked with a different value, which may be a correction. "
+                f"Other upload(s): {', '.join(values)}. This upload: {change['now'] or 'not given'}",
+            }
+        )
+    roles = {DEFAULT_ROLE, *changed.get("also_notify", [])} if reasons else set()
+    return {role: list(reasons) for role in sorted(roles)}
 
 
 def _conflict(a: dict[str, Any], b: dict[str, Any]) -> bool:

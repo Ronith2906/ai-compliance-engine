@@ -75,6 +75,8 @@ class Document(Base):
     # Null only for documents from before logins. Fixed at upload (enforced by a trigger).
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     text: Mapped[str | None] = mapped_column(Text)
+    # Kept when `text` is blanked for a deletion request. Null when nothing was readable.
+    text_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
     source_values: Mapped[dict[str, Any]]
     document_type: Mapped[str | None] = mapped_column(String(50))
     playbook_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("playbooks.id"))
