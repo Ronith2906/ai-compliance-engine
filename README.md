@@ -48,43 +48,62 @@ pytest
 
 Tests use real PostgreSQL in a separate `<database>_test` database, which they drop and rebuild. Claude is faked.
 
+## Users
+
+Every request needs a personal token. Create one for each person, and one for each automated feed:
+
+```bash
+python -m app.users add "Jo Smith" --role CCO --role "Compliance Officer" --can audit --by "Al Lee" --reason "New CCO"
+python -m app.users add "Sam Ray" --can upload --by "Al Lee" --reason "Operations"
+python -m app.users add "NAV feed" --system --can upload --by "Al Lee" --reason "Nightly feed"
+```
+
+| Access | Allows |
+|---|---|
+| `--role ROLE` | Decide items for that role, open those documents, verify the chain |
+| `--can upload` | Upload, and open your own uploads |
+| `--can audit` | Open every document's replay and verify the chain, read-only. Suits an outside examiner |
+
+- The token is shown once and only its hash is kept. It lasts 90 days for people and 365 for systems (`--days`).
+- `rotate`, `grant`, `revoke` and `deactivate` take a user ID, `--by` and `--reason`, and work at once. They warn
+  when a role is left with nobody to sign off.
+- `list` shows current users and expiry dates. `history` shows every access change, read from the evidence log.
+- Upgrading from reviewers: tokens and roles carry over, expire 90 days after the upgrade, and cannot upload until
+  you `grant` it. Stop the service while `alembic upgrade head` runs.
+
 ## Run
 
 ```bash
 uvicorn app.main:app --port 8000
+export TOKEN=...
 ```
 
 Download a real Form ADV and upload it:
 
 ```bash
 curl -L -o samples/form-adv.pdf https://reports.adviserinfo.sec.gov/reports/ADV/107138/PDF/107138.pdf
-curl -F file=@samples/form-adv.pdf http://localhost:8000/upload
+curl -H "Authorization: Bearer $TOKEN" -F file=@samples/form-adv.pdf http://localhost:8000/upload
 ```
 
 With numbers to compare against, in the same units the document prints:
 
 ```bash
-curl -F file=@nav.pdf -F 'source_values={"nav": 10000000}' http://localhost:8000/upload
-curl -F file=@holdings.pdf -F 'source_values={"prior_positions": {"ACME Corp": 100}}' http://localhost:8000/upload
-curl http://localhost:8000/replay/DOCUMENT_ID
-curl http://localhost:8000/verify-chain
+curl -H "Authorization: Bearer $TOKEN" -F file=@nav.pdf -F 'source_values={"nav": 10000000}' http://localhost:8000/upload
+curl -H "Authorization: Bearer $TOKEN" -F file=@holdings.pdf -F 'source_values={"prior_positions": {"ACME Corp": 100}}' http://localhost:8000/upload
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/replay/DOCUMENT_ID
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/verify-chain
 ```
+
+A feed can add `-F 'submitted_by=Jo Smith'` to name the person behind a file. It is logged as stated, not verified.
 
 ## Resolving escalations
-
-Add each person who may sign off. The token is shown once and only its hash is kept.
-
-```bash
-python -m app.reviewers add "Jo Smith" --role CCO --role "Compliance Officer"
-export REVIEWER_TOKEN=...
-```
 
 See your queue, open one item, and decide it:
 
 ```bash
-curl -H "Authorization: Bearer $REVIEWER_TOKEN" http://localhost:8000/decisions
-curl -H "Authorization: Bearer $REVIEWER_TOKEN" http://localhost:8000/decisions/DECISION_ID
-curl -H "Authorization: Bearer $REVIEWER_TOKEN" -H "Content-Type: application/json" \
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/decisions
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/decisions/DECISION_ID
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"decision": "accepted", "rationale": "...", "document_sha256": "...", "manual_check": "..."}' \
   http://localhost:8000/decisions/DECISION_ID
 ```
@@ -96,7 +115,8 @@ curl -H "Authorization: Bearer $REVIEWER_TOKEN" -H "Content-Type: application/js
 - Every role decides separately, even after a rejection. One person may hold several roles, and evidence notes it.
 - When all have decided the document becomes `rejected` if anyone rejected it, `accepted_unverified` if something was
   never checked by the system, or `accepted`. Until then it stays `escalated` or `failed`.
-- `python -m app.reviewers list` and `deactivate REVIEWER_ID` manage people. Reviewers are never deleted.
+- **You cannot accept a document you uploaded**, only reject it. A one-person firm can set `ALLOW_SELF_REVIEW=true`;
+  each acceptance then needs a `self_review_reason` and is recorded as NOT INDEPENDENT.
 
 ## How decisions are made
 
@@ -126,17 +146,23 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
 - **Tamper-evident, not tamper-proof.** Triggers block edits and the chain exposes partial ones, but a database
   owner could cut the tail or rewrite everything. Save `head_hash` from `/verify-chain` somewhere they cannot write.
 - **Document text is sent to the Claude API.** Check that your client agreements and data policy allow it.
-- **Upload, replay and verify have no login.** Replay shows reviewer names and reasons, and evidence records the
-  uploader as `unauthenticated`. Do not expose this service as is.
+- **Serve it over HTTPS only.** Put a reverse proxy in front. Over plain HTTP anyone on the network can copy a token.
+- **A pass is not reviewed by a second person.** The uploader types the numbers a document is compared with, so they
+  could upload the same file with different numbers until it passes. Every attempt is on record and linked by
+  `previous_document_ids`, but nothing blocks it yet.
+- **One deployment per customer.** Roles and the evidence log are shared by everyone in a deployment.
+- **No rate limit.** Each upload can cost one Claude call. Set a spend limit on your API key.
+- **Access logs** (who opened what, and refused requests) go to standard output. Unlike the evidence log they are not
+  tamper-evident, so collect and keep them.
 - **A decision cannot be corrected.** For a mis-click, upload the document again; the two are linked by
   `previous_document_ids`, and the first decision stays on record.
-- **Reviewer tokens show who holds the token, not verified identity.** Whoever can run commands on the server can
-  create a reviewer with any role. Never share a token between people.
+- **A token shows who holds it, not verified identity.** Whoever can run commands on the server can create a user
+  with any role, and one person with two accounts defeats the self-review rule. Never share a token.
 - The PDF itself is not stored, only its text and SHA-256. Reviewers state which file they opened. Keep your originals.
 - Because decisions cannot be deleted, neither can the document row they belong to. To honour a deletion request,
   blank its `text`.
 - **Source values are whatever the uploader typed**, and are logged as unverified.
 - Each document is checked against one playbook, chosen by its type.
 - Evidence cannot be erased. Full text stays in `documents`, but file names, position names and short quotes are
-  in the log. Masking covers obvious SSNs and account numbers, not personal names.
+  in the log, as are user names. Masking covers obvious SSNs and account numbers, not personal names.
 - Replay proves the supervisor's logic is reproducible, not that Claude read the document correctly.

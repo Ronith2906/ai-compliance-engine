@@ -10,15 +10,15 @@ from sqlalchemy.exc import DBAPIError
 from app.evidence.store import EvidenceStore
 from app.models.db import Document, HumanDecision
 from app.pipeline import recover_interrupted
-from app.reviewers import add_reviewer, deactivate_reviewer
-from tests.test_api import api, fake_model, nav_model, upload  # noqa: F401  (api is a fixture)
+from app.users import add_user, deactivate_user
+from tests.test_api import BY, api, fake_model, nav_model, upload  # noqa: F401  (api is a fixture)
 
 
 @pytest.fixture
 def people(api, sessions):  # noqa: F811
     with sessions.begin() as s:
         return {
-            name: add_reviewer(s, name, roles)
+            name: add_user(s, name, roles=roles, **BY)
             for name, roles in {
                 "Fay": ["Fund Operations Manager"], "Cody": ["CCO"], "Olu": ["Compliance Officer"],
                 "Duo": ["CCO", "Compliance Officer"],
@@ -125,15 +125,15 @@ def test_the_same_decision_twice_at_once_counts_once(api, make_pdf, people):  # 
 def test_who_may_decide(api, make_pdf, people, sessions):  # noqa: F811
     doc = nav_breach(api, make_pdf)
     url = f"/decisions/{doc['human_decision_ids']['Fund Operations Manager']}"
-    assert api.get("/decisions").status_code == 401
+    assert api.get("/decisions", headers={"Authorization": ""}).status_code == 401
     assert api.get("/decisions", headers={"Authorization": "Bearer wrong"}).status_code == 401
-    assert decide(api, people, "Cody", doc, "Fund Operations Manager").status_code == 403
-    assert api.get(url, headers=auth(people, "Cody")).status_code == 403
+    assert decide(api, people, "Cody", doc, "Fund Operations Manager").status_code == 404
+    assert api.get(url, headers=auth(people, "Cody")).status_code == 404
     assert api.get("/decisions", headers=auth(people, "Cody")).json()["items"] == []
     missing = "/decisions/00000000-0000-0000-0000-000000000000"
     assert api.get(missing, headers=auth(people, "Fay")).status_code == 404
     with sessions.begin() as s:
-        assert deactivate_reviewer(s, people["Fay"][0].id) and not deactivate_reviewer(s, people["Fay"][0].id)
+        deactivate_user(s, people["Fay"][0].id, **BY)
     assert decide(api, people, "Fay", doc, "Fund Operations Manager").status_code == 401
 
 
@@ -170,7 +170,7 @@ def test_database_refuses_to_change_or_invent_decisions(api, make_pdf, people, s
     pending = "UPDATE human_decisions SET "
     for statement in (
         pending + "status = 'decided'", pending + "reasons = '[]'", pending + "assigned_to = 'CCO'",
-        "DELETE FROM human_decisions", "TRUNCATE human_decisions", "DELETE FROM reviewers",
+        "DELETE FROM human_decisions", "TRUNCATE human_decisions", "DELETE FROM users",
         "INSERT INTO human_decisions (id, document_id, assigned_to, status, reasons) "
         "SELECT gen_random_uuid(), document_id, 'CCO', 'decided', '[]' FROM human_decisions",
     ):
@@ -195,13 +195,13 @@ def test_replay_flags_tables_that_disagree_with_the_evidence(api, make_pdf, peop
     assert replayed["human_decisions_match_evidence"] is False and replayed["evidence_valid"] is True
 
 
-def test_reviewers_are_logged_without_their_token(people, sessions):
+def test_users_are_logged_without_their_token(people, sessions):
     reviewer, token = people["Fay"]
     with sessions() as s:
         payloads = json.dumps([r[0] for r in s.execute(text("SELECT payload FROM evidence_entries"))])
         assert "Fay" in payloads and token not in payloads and reviewer.token_sha256 not in payloads
     with sessions() as s, pytest.raises(ValueError, match="unknown role"):
-        add_reviewer(s, "Typo", ["Compliance Oficer"])
+        add_user(s, "Typo", roles=["Compliance Oficer"], **BY)
 
 
 def test_interrupted_documents_reach_a_person_and_finished_ones_are_left_alone(api, make_pdf, sessions):  # noqa: F811

@@ -5,19 +5,21 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import decisions
 from app.agents.intake import run_intake
+from app.auth import AUDIT, Refused, may_view, require
 from app.config import MAX_UPLOAD_BYTES
 from app.evidence.store import EvidenceStore, canonical
-from app.models.db import session_factory
+from app.models.db import User, session_factory
 from app.pipeline import Intake, PipelineFailed, process, replay
 
-router = APIRouter()
+# AuthMiddleware does the checking. This only tells /docs that a token is needed.
+router = APIRouter(dependencies=[Depends(HTTPBearer())])
 Number = Annotated[Decimal, Field(allow_inf_nan=False, max_digits=30, decimal_places=10)]
 
 
@@ -38,6 +40,13 @@ def get_intake() -> Intake:
 
 
 Sessions = Annotated[sessionmaker[Session], Depends(get_sessions)]
+
+
+def get_user(request: Request) -> User:
+    return request.state.user
+
+
+CurrentUser = Annotated[User, Depends(get_user)]
 
 
 def parse_source_values(raw: str) -> dict[str, Any]:
@@ -64,9 +73,12 @@ def parse_source_values(raw: str) -> dict[str, Any]:
 @router.post("/upload")
 def upload(
     sessions: Sessions,
+    user: CurrentUser,
     intake: Annotated[Intake, Depends(get_intake)],
     file: Annotated[UploadFile, File()],
     source_values: Annotated[str, Form()] = "{}",
+    # For automated feeds: the person behind this file, as the feed states it.
+    submitted_by: Annotated[str | None, Form(max_length=200)] = None,
 ) -> dict[str, Any]:
     values = parse_source_values(source_values)
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
@@ -76,7 +88,7 @@ def upload(
         raise HTTPException(415, "file is not a PDF")
     filename = canonical(file.filename or "unnamed.pdf")[-255:]
     try:
-        return process(sessions, filename, data, values, intake)
+        return process(sessions, filename, data, values, intake, user.token_sha256, submitted_by)
     except PipelineFailed as exc:
         raise HTTPException(
             500, {"message": "processing did not finish; see /replay for what was recorded", "document_id": str(exc.document_id)}
@@ -84,7 +96,11 @@ def upload(
 
 
 @router.get("/replay/{document_id}")
-def replay_document(document_id: uuid.UUID, sessions: Sessions) -> dict[str, Any]:
+def replay_document(document_id: uuid.UUID, sessions: Sessions, user: CurrentUser) -> dict[str, Any]:
+    with sessions() as session:
+        # The same answer for "missing" and "not yours", so nobody can probe for documents.
+        if not may_view(session, user, document_id):
+            raise Refused(404, "no evidence for this document")
     with sessions() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         result = replay(session, document_id)
@@ -94,7 +110,9 @@ def replay_document(document_id: uuid.UUID, sessions: Sessions) -> dict[str, Any
 
 
 @router.get("/verify-chain")
-def verify_chain(sessions: Sessions) -> dict[str, Any]:
+def verify_chain(sessions: Sessions, user: CurrentUser) -> dict[str, Any]:
+    if not user.roles:  # people who sign off may always check their own log
+        require(user, AUDIT)
     with sessions() as session:
         report = EvidenceStore(session).inspect()
     return asdict(report) | {
@@ -112,50 +130,28 @@ class DecisionRequest(BaseModel):
     document_sha256: str
     # What was checked by hand, and against what. Required to accept anything unverified.
     manual_check: Annotated[str, Field(max_length=5000)] | None = None
-
-
-def get_token(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))],
-) -> str:
-    if credentials is None:
-        raise HTTPException(401, "send your reviewer token as a Bearer token", {"WWW-Authenticate": "Bearer"})
-    return credentials.credentials
-
-
-Token = Annotated[str, Depends(get_token)]
-
-
-def _http_error(exc: decisions.DecisionError) -> HTTPException:
-    return HTTPException(exc.status, canonical(exc.detail))
+    # Why the uploader is accepting their own document, where the firm allows that at all.
+    self_review_reason: Annotated[str, Field(max_length=5000)] | None = None
 
 
 @router.get("/decisions")
 def list_decisions(
     sessions: Sessions,
-    token: Token,
+    user: CurrentUser,
     status: Literal["pending", "decided"] = "pending",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    try:
-        with sessions() as session:
-            return decisions.queue(session, token, status, limit)
-    except decisions.DecisionError as exc:
-        raise _http_error(exc) from None
+    with sessions() as session:
+        return decisions.queue(session, user, status, limit)
 
 
 @router.get("/decisions/{decision_id}")
-def get_decision(decision_id: uuid.UUID, sessions: Sessions, token: Token) -> dict[str, Any]:
-    try:
-        with sessions() as session:
-            return decisions.detail(session, token, decision_id)
-    except decisions.DecisionError as exc:
-        raise _http_error(exc) from None
+def get_decision(decision_id: uuid.UUID, sessions: Sessions, user: CurrentUser) -> dict[str, Any]:
+    with sessions() as session:
+        return decisions.detail(session, user, decision_id)
 
 
 @router.post("/decisions/{decision_id}")
-def decide(decision_id: uuid.UUID, body: DecisionRequest, sessions: Sessions, token: Token) -> dict[str, Any]:
-    try:
-        with sessions.begin() as session:
-            return decisions.decide(session, token, decision_id, **body.model_dump())
-    except decisions.DecisionError as exc:
-        raise _http_error(exc) from None
+def decide(decision_id: uuid.UUID, body: DecisionRequest, sessions: Sessions, user: CurrentUser) -> dict[str, Any]:
+    with sessions.begin() as session:
+        return decisions.decide(session, user.token_sha256, decision_id, **body.model_dump())

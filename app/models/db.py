@@ -72,6 +72,8 @@ class Document(Base):
     filename: Mapped[str] = mapped_column(String(255))
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size_bytes: Mapped[int] = mapped_column(Integer)
+    # Null only for documents from before logins. Fixed at upload (enforced by a trigger).
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     text: Mapped[str | None] = mapped_column(Text)
     source_values: Mapped[dict[str, Any]]
     document_type: Mapped[str | None] = mapped_column(String(50))
@@ -96,15 +98,24 @@ class AgentRun(Base):
     created_at: Mapped[datetime] = _created()
 
 
-class Reviewer(Base):
-    """A named person who may sign off. Deactivated, never deleted."""
+class User(Base):
+    """A person, or a system that feeds documents in. Deactivated, never deleted."""
 
-    __tablename__ = "reviewers"
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "kind = 'person' OR (kind = 'system' AND roles = '[]'::jsonb AND permissions <@ '[\"upload\"]'::jsonb)",
+            name="ck_users_kind",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     name: Mapped[str] = mapped_column(String(200))
-    roles: Mapped[list[Any]]
+    kind: Mapped[str] = mapped_column(String(10))  # person | system
+    roles: Mapped[list[Any]]  # what they may sign off for
+    permissions: Mapped[list[Any]]  # upload | audit
     token_sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    token_expires_at: Mapped[datetime]
     active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = _created()
 
@@ -120,11 +131,12 @@ class HumanDecision(Base):
     assigned_to: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="pending")
     reasons: Mapped[list[Any]]
-    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reviewers.id"))
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     decided_by: Mapped[str | None] = mapped_column(String(200))
     decision: Mapped[str | None] = mapped_column(String(50))
     rationale: Mapped[str | None] = mapped_column(Text)
     manual_check: Mapped[str | None] = mapped_column(Text)
+    self_review_reason: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
 

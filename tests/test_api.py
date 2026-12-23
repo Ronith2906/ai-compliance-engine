@@ -8,6 +8,9 @@ from app.agents.intake import IntakeOutput, check_output
 from app.api.routes import get_intake
 from app.models.db import AgentRun, Document, HumanDecision, Rule
 from app.playbook.seed import seed
+from app.users import add_user
+
+BY = {"by": "Test", "reason": "Test setup"}
 
 
 @pytest.fixture
@@ -15,7 +18,9 @@ def api(sessions):
     from app.main import app
 
     seed()
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with sessions.begin() as s:
+        _, token = add_user(s, "Uma", permissions=["upload", "audit"], **BY)
+    with TestClient(app, raise_server_exceptions=False, headers={"Authorization": f"Bearer {token}"}) as client:
         yield client
     app.dependency_overrides.clear()
 
@@ -29,9 +34,9 @@ def fake_model(**output):
     app.dependency_overrides[get_intake] = lambda: lambda t: check_output(parsed, t, "fake-model")
 
 
-def upload(api, pdf, source=None):
+def upload(api, pdf, source=None, **kwargs):
     data = {"source_values": json.dumps(source)} if source is not None else {}
-    return api.post("/upload", files={"file": ("doc.pdf", pdf, "application/pdf")}, data=data)
+    return api.post("/upload", files={"file": ("doc.pdf", pdf, "application/pdf")}, data=data, **kwargs)
 
 
 def nav_model():

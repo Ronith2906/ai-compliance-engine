@@ -15,14 +15,17 @@ from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import config
 from app.agents.intake import IntakeResult
 from app.agents.types import WorkerInput, WorkerResult
 from app.agents.workers import WORKERS, run_workers
+from app.auth import UPLOAD, authenticate, require
 from app.config import ENGINE_VERSION
 from app.evidence.store import EvidenceStore, canonical, row_hash_ok
 from app.models.db import AgentRun, Document, HumanDecision, Playbook
 from app.playbook.repository import applicable_rules
 from app.supervisor.engine import DEFAULT_ROLE, decide
+from app.users import roles_nobody_can_accept_for
 
 log = logging.getLogger(__name__)
 Intake = Callable[[str], IntakeResult]
@@ -60,18 +63,24 @@ def _repeated(before: str, page: str) -> int:
 
 
 def process(
-    sessions: sessionmaker[Session], filename: str, data: bytes, source_values: dict[str, Any], intake: Intake
+    sessions: sessionmaker[Session], filename: str, data: bytes, source_values: dict[str, Any], intake: Intake,
+    token_sha256: str, submitted_by: str | None = None,
 ) -> dict[str, Any]:
     document_id = uuid.uuid4()
     sha256 = hashlib.sha256(data).hexdigest()
     with sessions.begin() as s:
+        # Checked again here: the token may have been revoked while the file was arriving.
+        # Once this commits, the run finishes whatever happens to the token.
+        user = authenticate(s, token_sha256, lock=True)
+        require(user, UPLOAD)
+        user_id, actor = user.id, {"user_id": user.id, "name": user.name, "kind": user.kind}
         previous = [
             str(i) for i in s.scalars(select(Document.id).where(Document.sha256 == sha256).order_by(Document.created_at))
         ]
         s.add(
             Document(
                 id=document_id, filename=filename, sha256=sha256, size_bytes=len(data),
-                source_values=canonical(source_values), status="processing",
+                source_values=canonical(source_values), status="processing", uploaded_by=user_id,
             )
         )
         s.flush()
@@ -80,12 +89,15 @@ def process(
             {
                 "filename": filename, "sha256": sha256, "size_bytes": len(data),
                 "source_values": source_values, "source_provenance": "caller-supplied, unverified",
-                "previous_document_ids": previous, "actor": "unauthenticated",
+                "previous_document_ids": previous, "actor": actor,
+                "submitted_by_stated_not_verified": submitted_by,
             },
             document_id,
         )
     try:
-        return _run(sessions, document_id, data, source_values, intake) | {
+        result = _run(sessions, document_id, data, source_values, intake)
+        return result | {
+            "warnings": _warnings(sessions, result, user_id, bool(source_values)),
             "filename": filename, "sha256": sha256, "previous_document_ids": previous,
         }
     except Exception as exc:
@@ -93,6 +105,16 @@ def process(
         with sessions.begin() as s:
             _fail(s, document_id, type(exc).__name__)
         raise PipelineFailed(document_id) from exc
+
+
+def _warnings(
+    sessions: sessionmaker[Session], result: dict[str, Any], user_id: uuid.UUID, has_source_values: bool
+) -> list[str]:
+    if result["status"] == "passed":
+        return ["Passed against numbers the uploader supplied; no second person reviewed them."] if has_source_values else []
+    with sessions() as s:
+        stuck = roles_nobody_can_accept_for(s, set(result["assigned_to"]), None if config.ALLOW_SELF_REVIEW else user_id)
+    return [f"Nobody other than the uploader can accept this for {role}." for role in stuck]
 
 
 def _fail(session: Session, document_id: uuid.UUID, error: str) -> None:
@@ -112,7 +134,7 @@ def _fail(session: Session, document_id: uuid.UUID, error: str) -> None:
 
 
 def lock_document(session: Session, document_id: uuid.UUID) -> Document:
-    """Lock order everywhere: document, then its decisions, then the evidence chain."""
+    """Lock order everywhere: user, document, then its decisions, then the evidence chain."""
     return session.scalars(
         select(Document).where(Document.id == document_id).with_for_update(key_share=True)
         .execution_options(populate_existing=True)
@@ -310,7 +332,12 @@ def replay(session: Session, document_id: uuid.UUID) -> dict[str, Any] | None:
         select(HumanDecision).where(HumanDecision.document_id == document_id).order_by(HumanDecision.assigned_to)
     ))
     signed = {e.payload["decision_id"]: e.payload for e in entries if e.event_type == "human_decided"}
-    status = session.scalar(select(Document.status).where(Document.id == document_id))
+    status, uploaded_by = session.execute(
+        select(Document.status, Document.uploaded_by).where(Document.id == document_id)
+    ).one_or_none() or (None, None)
+    actor = events.get("document_received", {}).get("actor")
+    # Before logins the actor was the text "unauthenticated".
+    logged_uploader = actor.get("user_id") if isinstance(actor, dict) else None
     return {
         "document_id": str(document_id),
         "document": events.get("document_received"),
@@ -321,13 +348,15 @@ def replay(session: Session, document_id: uuid.UUID) -> dict[str, Any] | None:
         "recomputed_decision": recomputed,
         "supervisor_decision_reproduced": decided is not None and recomputed == decided["decision"],
         "document_status": status,
+        "uploader_matches_evidence": (str(uploaded_by) if uploaded_by else None) == logged_uploader,
         "human_decisions_match_evidence": _decisions_match(events, signed, decisions, status),
         "engine_version": {"original": decided and decided["engine_version"], "current": ENGINE_VERSION},
         "human_decisions": [
             {
                 "id": str(d.id), "assigned_to": d.assigned_to, "status": d.status, "reasons": d.reasons,
                 "decided_by": d.decided_by, "decision": d.decision, "rationale": d.rationale,
-                "manual_check": d.manual_check, "decided_at": d.decided_at,
+                "manual_check": d.manual_check, "self_review_reason": d.self_review_reason,
+                "independence": signed.get(str(d.id), {}).get("independence"), "decided_at": d.decided_at,
             }
             for d in decisions
         ],
@@ -347,7 +376,7 @@ def _decisions_match(
         table = {
             "assigned_to": d.assigned_to, "reviewer_id": d.reviewer_id, "reviewer_name": d.decided_by,
             "decision": d.decision, "rationale": d.rationale, "manual_check": d.manual_check,
-            "decided_at": d.decided_at,
+            "self_review_reason": d.self_review_reason, "decided_at": d.decided_at,
         }
         if (d.status == "decided") != (record is not None):
             return False

@@ -5,7 +5,7 @@ can decide for it. A decision is final and is written to the evidence chain in t
 transaction as the tables.
 """
 
-import hashlib
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -13,39 +13,22 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import config
+from app.auth import Refused, authenticate
 from app.evidence.store import EvidenceStore, canonical
-from app.models.db import Document, EvidenceEntry, HumanDecision, Reviewer
+from app.models.db import Document, EvidenceEntry, HumanDecision, User
 from app.pipeline import lock_document, summarise
 
+log = logging.getLogger(__name__)
 _OPENING_EVENTS = ("supervisor_decided", "pipeline_failed")
 
 
-class DecisionError(Exception):
-    def __init__(self, status: int, detail: Any):
-        super().__init__(detail)
-        self.status, self.detail = status, detail
-
-
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _reviewer(session: Session, token: str, *, lock: bool = False) -> Reviewer:
-    query = select(Reviewer).where(Reviewer.token_sha256 == hash_token(token), Reviewer.active)
-    # Locked while deciding, so a deactivation cannot slip in before the sign-off commits.
-    reviewer = session.scalar(query.with_for_update(read=True) if lock else query)
-    if reviewer is None:
-        raise DecisionError(401, "unknown or deactivated reviewer token")
-    return reviewer
-
-
-def queue(session: Session, token: str, status: str, limit: int) -> dict[str, Any]:
+def queue(session: Session, user: User, status: str, limit: int) -> dict[str, Any]:
     """The caller's own work list, oldest first."""
-    reviewer = _reviewer(session, token)
     rows = session.execute(
         select(HumanDecision, Document)
         .join(Document, Document.id == HumanDecision.document_id)
-        .where(HumanDecision.status == status, HumanDecision.assigned_to.in_(reviewer.roles))
+        .where(HumanDecision.status == status, HumanDecision.assigned_to.in_(user.roles))
         .order_by(HumanDecision.created_at, HumanDecision.id)
         .limit(limit + 1)
     ).all()
@@ -58,26 +41,25 @@ def queue(session: Session, token: str, status: str, limit: int) -> dict[str, An
     ):
         siblings.setdefault(d.document_id, []).append(d)
     return {
-        "reviewer": reviewer.name,
-        "roles": reviewer.roles,
-        "items": [_item(h, d, opening.get(d.id), siblings[d.id]) for h, d in page],
+        "reviewer": user.name,
+        "roles": user.roles,
+        "token_expires_at": user.token_expires_at,
+        "items": [_item(session, user, h, d, opening.get(d.id), siblings[d.id]) for h, d in page],
         "more": len(rows) > limit,
     }
 
 
-def detail(session: Session, token: str, decision_id: uuid.UUID) -> dict[str, Any]:
+def detail(session: Session, user: User, decision_id: uuid.UUID) -> dict[str, Any]:
     """Everything on record that bears on one decision."""
-    reviewer = _reviewer(session, token)
     decision = session.get(HumanDecision, decision_id)
-    if decision is None:
-        raise DecisionError(404, "no such decision")
-    _check_role(reviewer, decision.assigned_to)
+    if decision is None or decision.assigned_to not in user.roles:
+        raise Refused(404, "no such decision for you")
     document = session.get_one(Document, decision.document_id)
     siblings = _siblings(session, document.id)
     entries = EvidenceStore(session).entries_for(document.id)
     opening = next((e for e in entries if e.event_type in _OPENING_EVENTS), None)
     supervisor = (opening.payload.get("decision") if opening else None) or {}
-    return _item(decision, document, opening, siblings) | {
+    return _item(session, user, decision, document, opening, siblings) | {
         "rules": supervisor.get("rules", []),
         "not_checked": supervisor.get("not_checked", []),
         "checks": [f for e in entries if e.event_type == "worker_completed" for f in e.payload["findings"]],
@@ -87,37 +69,54 @@ def detail(session: Session, token: str, decision_id: uuid.UUID) -> dict[str, An
 
 
 def decide(
-    session: Session, token: str, decision_id: uuid.UUID, *,
+    session: Session, token_sha256: str, decision_id: uuid.UUID, *,
     decision: str, rationale: str, document_sha256: str, manual_check: str | None,
+    self_review_reason: str | None,
 ) -> dict[str, Any]:
-    reviewer = _reviewer(session, token, lock=True)
-    document_id = session.scalar(select(HumanDecision.document_id).where(HumanDecision.id == decision_id))
-    if document_id is None:
-        raise DecisionError(404, "no such decision")
+    reviewer = authenticate(session, token_sha256, lock=True)
+    document_id = session.scalar(
+        select(HumanDecision.document_id)
+        .where(HumanDecision.id == decision_id, HumanDecision.assigned_to.in_(reviewer.roles))
+    )
+    if document_id is None:  # the same answer for "missing" and "not yours"
+        raise Refused(404, "no such decision for you")
     # The document is locked first. If two roles decide at once, the second waits here and
     # then sees the first one's decision, so the document always gets its final status.
     document = lock_document(session, document_id)
     row = session.get_one(HumanDecision, decision_id, populate_existing=True, with_for_update=True)
-    _check_role(reviewer, row.assigned_to)
     if row.status != "pending":
-        raise DecisionError(409, {"message": "already decided; decisions are final", "existing": _outcome(row)})
+        raise Refused(409, {"message": "already decided; decisions are final", "existing": _outcome(row)})
 
     # Cleaned once, so the table and the evidence hold the identical text.
     rationale = canonical(rationale).strip()
     manual_check = canonical(manual_check or "").strip() or None
+    self_review_reason = canonical(self_review_reason or "").strip() or None
     if not rationale:
-        raise DecisionError(422, "rationale must not be blank")
+        raise Refused(422, "rationale must not be blank")
     if document_sha256.strip().lower() != document.sha256:
-        raise DecisionError(422, "document_sha256 does not match; you may have opened a different file")
+        raise Refused(422, "document_sha256 does not match; you may have opened a different file")
     unverified = [r["item"] for r in row.reasons if r["category"] == "could_not_verify"]
     if decision == "accepted" and unverified and not manual_check:
-        raise DecisionError(
+        raise Refused(
             422,
             {"message": "these were never checked by the system; say in manual_check what you checked, "
                         "and against what, or reject", "items": unverified},
         )
 
+    own_upload = document.uploaded_by == reviewer.id
+    if self_review_reason and not own_upload:
+        raise Refused(422, "self_review_reason is only for a document you uploaded")
+    if decision == "accepted" and own_upload:
+        blocked = _accept_blocked(reviewer, document)
+        if blocked:
+            log.warning("self-acceptance refused: user %s, document %s", reviewer.id, document_id)
+            raise Refused(403, blocked)
+        if not self_review_reason:
+            raise Refused(422, "you uploaded this document; say in self_review_reason why nobody else can decide")
+    independence = _independence(session, reviewer, document)
+
     row.status, row.decision, row.rationale, row.manual_check = "decided", decision, rationale, manual_check
+    row.self_review_reason = self_review_reason
     row.reviewer_id, row.decided_by, row.decided_at = reviewer.id, reviewer.name, datetime.now(UTC)
     session.flush()
 
@@ -138,13 +137,14 @@ def decide(
             "decided_on": {"seq": opening.seq, "hash": opening.entry_hash} if opening else None,
             "document_sha256_stated_by_reviewer": document.sha256,
             "same_reviewer_also_signed_for": also_signed,
-            "independence": "not verified: the uploader is unknown",
+            "self_review_reason": self_review_reason, "independence": independence,
             "roles_outstanding": outstanding, "document_status": document.status,
         },
         document_id,
     )
     return {
         "decision_id": str(row.id), "document_id": str(document_id), **_outcome(row),
+        "independence": independence,
         "document_status": document.status, "roles_outstanding": outstanding,
         "evidence": {"seq": entry.seq, "hash": entry.entry_hash},
     }
@@ -159,9 +159,21 @@ def _final_status(decisions: list[HumanDecision]) -> str:
     return "accepted"
 
 
-def _check_role(reviewer: Reviewer, role: str) -> None:
-    if role not in reviewer.roles:
-        raise DecisionError(403, f"this decision belongs to {role}")
+def _accept_blocked(user: User, document: Document) -> str | None:
+    if document.uploaded_by == user.id and not config.ALLOW_SELF_REVIEW:
+        return "you uploaded this document, so someone else has to accept it; you may still reject it"
+    return None
+
+
+def _independence(session: Session, reviewer: User, document: Document) -> str:
+    """Claims no more than the accounts show: one person could hold two."""
+    if document.uploaded_by is None:
+        return "unknown: the uploader was not recorded"
+    if document.uploaded_by == reviewer.id:
+        return "NOT INDEPENDENT: the reviewer uploaded this document"
+    if session.get_one(User, document.uploaded_by).kind == "system":
+        return "uploaded by a system; the person behind it is unknown"
+    return "the reviewer's account differs from the uploader's"
 
 
 def _siblings(session: Session, document_id: uuid.UUID) -> list[HumanDecision]:
@@ -186,15 +198,21 @@ def _outcome(d: HumanDecision) -> dict[str, Any]:
     return {
         "assigned_to": d.assigned_to, "status": d.status, "decision": d.decision, "decided_by": d.decided_by,
         "decided_at": d.decided_at, "rationale": d.rationale, "manual_check": d.manual_check,
+        "self_review_reason": d.self_review_reason,
     }
 
 
-def _item(row: HumanDecision, document: Document, opening: Any, siblings: list[HumanDecision]) -> dict[str, Any]:
+def _item(
+    session: Session, user: User, row: HumanDecision, document: Document, opening: Any, siblings: list[HumanDecision]
+) -> dict[str, Any]:
+    uploader = session.get(User, document.uploaded_by) if document.uploaded_by else None
     decided = opening.payload.get("decision") if opening else None
     return {
         "decision_id": str(row.id), "document_id": str(document.id), "filename": document.filename,
         "document_sha256": document.sha256, "document_type": document.document_type,
         "document_status": document.status, "received_at": document.created_at,
+        "uploaded_by": {"name": uploader.name, "kind": uploader.kind} if uploader else None,
+        "accept_blocked": _accept_blocked(user, document) if row.status == "pending" else None,
         "summary": summarise(decided) if decided else "Processing did not finish, so nothing was checked.",
         "reasons": row.reasons,
         **_outcome(row),
