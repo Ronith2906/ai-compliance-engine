@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Compliance Engine</title>
+<style>
+  :root { --bg: #0f1419; --panel: #1a2332; --border: #2d3a4d; --text: #e7ecf3; --muted: #8b9bb4; --accent: #3b82f6; --green: #22c55e; --red: #ef4444; --amber: #f59e0b; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 24px; }
+  h1 { font-size: 1.4rem; margin-bottom: 4px; }
+  .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  input[type=text], input[type=password], textarea, select { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 10px 12px; font-size: 0.9rem; margin-bottom: 14px; }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { background: var(--accent); color: white; border: none; border-radius: 6px; padding: 10px 20px; font-size: 0.9rem; cursor: pointer; margin-right: 8px; }
+  button:hover { opacity: 0.9; }
+  button.secondary { background: var(--border); }
+  button.danger { background: var(--red); }
+  button.success { background: var(--green); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .row > div { flex: 1; min-width: 200px; }
+  .status { padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 14px; display: none; }
+  .status.show { display: block; }
+  .status.ok { background: rgba(34,197,94,0.15); color: var(--green); }
+  .status.err { background: rgba(239,68,68,0.15); color: var(--red); }
+  .status.info { background: rgba(59,130,246,0.15); color: var(--accent); }
+  pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 14px; font-size: 0.78rem; overflow-x: auto; max-height: 400px; white-space: pre-wrap; word-break: break-word; }
+  .chain-ok { color: var(--green); } .chain-bad { color: var(--red); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; }
+  .badge { padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; }
+  .badge.pending { background: rgba(245,158,11,0.2); color: var(--amber); }
+  .badge.accepted { background: rgba(34,197,94,0.2); color: var(--green); }
+  .badge.rejected { background: rgba(239,68,68,0.2); color: var(--red); }
+  .tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+  .tab { background: none; color: var(--muted); padding: 8px 16px; border-radius: 6px 6px 0 0; }
+  .tab.active { background: var(--panel); color: var(--text); }
+  .hidden { display: none; }
+  .mono { font-family: 'Courier New', monospace; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<h1>AI Compliance Engine</h1>
+<p class="sub">Upload a PDF, watch the pipeline run, replay the evidence chain, and sign off on decisions.</p>
+
+<div class="panel">
+  <label>API Base URL</label>
+  <input type="text" id="baseUrl" value="http://localhost:8000" placeholder="http://localhost:8000">
+  <label>Bearer Token</label>
+  <input type="password" id="token" placeholder="Paste your personal token">
+  <button onclick="saveCreds()">Save</button>
+  <span id="credStatus" class="status info" style="display:inline;margin-left:10px"></span>
+</div>
+
+<div class="tabs">
+  <button class="tab active" onclick="showTab('upload')">Upload & Run</button>
+  <button class="tab" onclick="showTab('replay')">Replay</button>
+  <button class="tab" onclick="showTab('chain')">Verify Chain</button>
+  <button class="tab" onclick="showTab('decisions')">Decisions</button>
+</div>
+
+<div id="tab-upload" class="panel">
+  <label>PDF Document</label>
+  <input type="file" id="pdfFile" accept=".pdf">
+  <label>Source Values (JSON — trusted-side numbers to compare against)</label>
+  <textarea id="sourceValues" rows="4" placeholder='{"nav": 1250000.50, "prior_positions": {"AAPL": 100}}'></textarea>
+  <label>Submitted By (optional)</label>
+  <input type="text" id="submittedBy" placeholder="Name as stated by the feed">
+  <button onclick="doUpload()">Upload & Process</button>
+  <div id="uploadStatus" class="status"></div>
+  <pre id="uploadResult" class="hidden"></pre>
+</div>
+
+<div id="tab-replay" class="panel hidden">
+  <label>Document ID</label>
+  <input type="text" id="replayDocId" placeholder="Paste document UUID from upload result">
+  <button onclick="doReplay()">Replay Decision Chain</button>
+  <div id="replayStatus" class="status"></div>
+  <pre id="replayResult" class="hidden"></pre>
+</div>
+
+<div id="tab-chain" class="panel hidden">
+  <button onclick="doVerifyChain()">Verify Evidence Chain</button>
+  <div id="chainStatus" class="status"></div>
+  <pre id="chainResult" class="hidden"></pre>
+</div>
+
+<div id="tab-decisions" class="panel hidden">
+  <div class="row">
+    <div>
+      <label>Filter</label>
+      <select id="decFilter" onchange="loadDecisions()">
+        <option value="pending">Pending</option>
+        <option value="decided">Decided</option>
+      </select>
+    </div>
+    <div><button class="secondary" onclick="loadDecisions()">Refresh</button></div>
+  </div>
+  <div id="decisionsList"></div>
+  <div id="decisionsStatus" class="status"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+function api() { return $baseUrl.value.replace(/\/$/, ''); }
+function headers() { return { 'Authorization': 'Bearer ' + $token.value }; }
+
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', t.textContent.toLowerCase().includes(name)));
+  ['upload','replay','chain','decisions'].forEach(t => $(`tab-${t}`).classList.toggle('hidden', t !== name));
+}
+
+function saveCreds() {
+  localStorage.setItem('ace_base', $baseUrl.value);
+  localStorage.setItem('ace_token', $token.value);
+  $credStatus.textContent = 'Saved'; $credStatus.className = 'status info'; $credStatus.style.display = 'inline';
+  setTimeout(() => $credStatus.style.display = 'none', 2000);
+}
+
+function loadCreds() {
+  const b = localStorage.getItem('ace_base'); const t = localStorage.getItem('ace_token);
+  if (b) $baseUrl.value = b; if (t) $token.value = t;
+}
+
+async function doUpload() {
+  const file = $pdfFile.files[0];
+  if (!file) { showStatus('uploadStatus', 'err', 'Pick a PDF first'); return; }
+  if (!file.name.toLowerCase().endsWith('.pdf')) { showStatus('uploadStatus', 'err', 'File must be a PDF'); return; }
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('source_values', $sourceValues.value || '');
+  if ($submittedBy.value) fd.append('submitted_by', $submittedBy.value);
+  showStatus('uploadStatus', 'info', 'Processing...');
+  try {
+    const res = await fetch(`${api()}/upload`, { method: 'POST', headers: headers(), body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
+    showStatus('uploadStatus', 'ok', `Processed — document ${data.document_id || data.id || 'created'}`);
+    $uploadResult.textContent = JSON.stringify(data, null, 2);
+    $uploadResult.classList.remove('hidden);
+    if (data.document_id) { $replayDocId.value = data.document_id; }
+  } catch (e) { showStatus('uploadStatus', 'err', e.message); }
+}
+
+async function doReplay() {
+  const id = $replayDocId.value.trim();
+  if (!id) { showStatus('replayStatus', 'err', 'Enter a document ID'); return; }
+  showStatus('replayStatus', 'info', 'Replaying...');
+  try {
+    const res = await fetch(`${api()}/replay/${id}`, { headers: headers() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
+    showStatus('replayStatus', 'ok', 'Replay complete — chain reconstructed below.');
+    $replayResult.textContent = JSON.stringify(data, null, 2);
+    $replayResult.classList.remove('hidden);
+  } catch (e) { showStatus('replayStatus', 'err', e.message); }
+}
+
+async function doVerifyChain() {
+  showStatus('chainStatus', 'info', 'Verifying...');
+  try {
+    const res = await fetch(`${api()}/verify-chain`, { headers: headers() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
+    const ok = data.intact !== false && data.verified !== false;
+    showStatus('chainStatus', ok ? 'ok' : 'err', ok ? 'Chain intact — all hashes verify.' : 'Chain BROKEN — see details.');
+    $chainResult.textContent = JSON.stringify(data, null, 2);
+    $chainResult.classList.remove('hidden);
+  } catch (e) { showStatus('chainStatus', 'err', e.message); }
+}
+
+async function loadDecisions() {
+  const status = $decFilter.value;
+  showStatus('decisionsStatus', 'info', 'Loading...');
+  try {
+    const res = await fetch(`${api()}/decisions?status=${status}`, { headers: headers() });
+    const data = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
+    renderDecisions(data);
+    showStatus('decisionsStatus', 'ok', `${(data.items || data.decisions || []).length} ${status} decision(s)`);
+  } catch (e) { showStatus('decisionsStatus', 'err', e.message); }
+}
+
+function renderDecisions(data) {
+  const items = data.items || data.decisions || [];
+  const el = $decisionsList;
+  if (!items.length) { el.innerHTML = '<p style="color:var(--muted)">No decisions in this queue.</p>'; return; }
+  let html = '<table><tr><th>ID</th><th>Document</th><th>Rule</th><th>Status</th><th>Action</th></tr>';
+  items.forEach(d => {
+    const sid = d.id || d.decision_id;
+    html += `<tr>
+      <td class="mono">${String(sid).slice(0, 8)}…</td>
+      <td class="mono">${String(d.document_id || '').slice(0, 8)}…</td>
+      <td>${d.rule_id || '—'}</td>
+      <td><span class="badge ${d.status || 'pending'}">${d.status || 'pending'}</span></td>
+      <td>${d.status === 'pending' ? `
+        <button class="success" onclick="decide('${sid}','accepted')">Accept</button>
+        <button class="danger" onclick="decide('${sid}','rejected')">Reject</button>` : ''}</td>
+    </tr>`;
+  });
+  html += '</table>';
+  el.innerHTML = html;
+}
+
+async function decide(id, verdict) {
+  const rationale = prompt(`Rationale for ${verdict}:`);
+  if (rationale === null) return;
+  const docSha = prompt('Document SHA-256 (the file you reviewed):') || '';
+  const manual = prompt('What did you check by hand, and against what?') || '';
+  try {
+    const res = await fetch(`${api()}/decisions/${id}`, {
+      method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: verdict, rationale, document_sha256: docSha, manual_check: manual })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
+    showStatus('decisionsStatus', 'ok', `Decision ${verdict} recorded`);
+    loadDecisions();
+  } catch (e) { showStatus('decisionsStatus', 'err', e.message); }
+}
+
+function showStatus(id, kind, msg) {
+  const el = $(id);
+  el.textContent = msg; el.className = `status show ${kind}`;
+}
+
+loadCreds();
+</script>
+</body>
+</html>
