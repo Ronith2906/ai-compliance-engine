@@ -170,7 +170,7 @@ def test_replay_exposes_tampering(api, make_pdf, sessions):
 def test_seed_is_repeatable_and_rules_are_immutable(api, sessions):
     assert seed() == 0
     with sessions() as s:
-        assert s.scalar(select(func.count()).select_from(Rule)) == 3
+        assert s.scalar(select(func.count()).select_from(Rule)) == len(SEED)
         with pytest.raises(Exception, match="append-only"):
             s.execute(text("UPDATE rules SET precedence = 99"))
 
