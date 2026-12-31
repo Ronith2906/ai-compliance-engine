@@ -7,7 +7,7 @@ from sqlalchemy import func, select, text
 from app.agents.intake import IntakeOutput, check_output
 from app.api.routes import get_intake
 from app.models.db import AgentRun, Document, HumanDecision, Rule
-from app.playbook.seed import seed
+from app.playbook.seed import SEED, seed
 from app.users import add_user
 
 BY = {"by": "Test", "reason": "Test setup"}

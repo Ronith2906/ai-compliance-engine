@@ -1,4 +1,4 @@
-"""Seed three testable rules. Safe to run repeatedly: python -m app.playbook.seed"""
+"""Seed testable rules for each playbook. Safe to run repeatedly: python -m app.playbook.seed"""
 
 from sqlalchemy import select
 
@@ -31,6 +31,36 @@ SEED = [
         "condition": "disciplinary_event_disclosed == True",
         "action": {"type": "escalate", "assign_to": "Human Reviewer"},
         "precedence": 1,
+    }),
+    ("Subrogation claim checks", "subrogation_claim", {
+        "rule_id": "SUBRO-UNSUPPORTED-SIGNAL",
+        "condition": "desk_decision == 'release' and unsupported_signal_count > 0",
+        "action": {"type": "escalate", "assign_to": "Recovery Examiner"},
+        "precedence": 5,
+    }),
+    ("Subrogation claim checks", "subrogation_claim", {
+        "rule_id": "SUBRO-ADVERSE-PARTY-NOT-CITED",
+        "condition": "desk_decision == 'release' and adverse_party_cited == False",
+        "action": {"type": "escalate", "assign_to": "Recovery Examiner"},
+        "precedence": 5,
+    }),
+    ("Subrogation claim checks", "subrogation_claim", {
+        "rule_id": "SUBRO-PAYMENT-NOT-CITED",
+        "condition": "desk_decision == 'release' and payment_proof_cited == False",
+        "action": {"type": "escalate", "assign_to": "Recovery Examiner"},
+        "precedence": 5,
+    }),
+    ("Subrogation claim checks", "subrogation_claim", {
+        "rule_id": "SUBRO-DEADLINE-30D",
+        "condition": "desk_decision == 'release' and days_to_deadline < 30",
+        "action": {"type": "escalate", "assign_to": "Claims Manager"},
+        "precedence": 10,
+    }),
+    ("Subrogation claim checks", "subrogation_claim", {
+        "rule_id": "SUBRO-HIGH-VALUE",
+        "condition": "desk_decision == 'release' and net_recovery >= 10000",
+        "action": {"type": "flag", "assign_to": "Claims Manager"},
+        "precedence": 20,
     }),
 ]
 
