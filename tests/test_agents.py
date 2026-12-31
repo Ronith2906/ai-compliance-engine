@@ -1,10 +1,14 @@
 import json
+import os
+import subprocess
+import sys
 
 import anthropic
 import httpx
+import openai
 import pytest
 
-from app.agents.intake import run_intake
+from app.agents.intake import output_schema, run_intake
 from app.agents.types import WorkerInput, WorkerResult
 from app.agents.workers import MathCheckWorker, Worker, run_workers
 
@@ -117,3 +121,78 @@ def test_new_workers_plug_in_and_crashes_are_contained():
     results = run_workers(WorkerInput("nav_statement", {}, {}), [MathCheckWorker(), Extra(), Broken()])
     assert [r.worker for r in results] == ["math_check", "extra", "broken"]
     assert results[1].facts == {"x": 1} and "boom" in results[2].error
+
+
+def openai_client(reply_text="", status=200, state="completed", refusal=False, code=None, seen=None):
+    def handler(request):
+        if seen is not None:
+            seen.update(json.loads(request.content), path=request.url.path)
+        if status != 200:
+            return httpx.Response(status, json={"error": {"message": "secret", "type": "x", "code": code}})
+        part = {"type": "refusal", "refusal": "no"} if refusal else {"type": "output_text", "text": reply_text, "annotations": []}
+        return httpx.Response(200, json={
+            "id": "r", "object": "response", "created_at": 1, "model": "gpt-test-1", "status": state,
+            "incomplete_details": {"reason": "max_output_tokens"} if state == "incomplete" else None,
+            "output": [
+                {"id": "a", "type": "reasoning", "summary": []},
+                {"id": "b", "type": "message", "role": "assistant", "status": "completed", "content": [part]},
+            ],
+            "parallel_tool_calls": True, "tool_choice": "auto", "tools": [],
+        })
+
+    return openai.OpenAI(api_key="test", max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_openai_gets_the_same_schema_and_the_same_checks():
+    seen, quote = {}, "Net Asset Value: $10,062,000.00"
+    r = run_intake(TEXT, openai_client(reply(nav={"value": "$10,062,000.00", "quote": quote}), seen=seen), "openai")
+    assert r.error is None and r.model == "gpt-test-1" and r.figures["nav"]["value"] == "10062000.00"
+    assert seen["path"] == "/v1/responses" and seen["store"] is False
+    assert seen["text"]["format"]["strict"] is True and seen["text"]["format"]["schema"] == output_schema()
+    invented = run_intake(TEXT, openai_client(reply(nav={"value": "1", "quote": "Net Asset Value: $1"})), "openai")
+    assert "nav" not in invented.figures and "not found" in invented.rejected[0]["reason"]
+
+
+def test_schema_meets_openai_strict_rules():
+    """Strict mode refuses a schema with optional fields or open objects."""
+    def walk(node):
+        if isinstance(node, list):
+            [walk(n) for n in node]
+        elif isinstance(node, dict):
+            if node.get("type") == "object":
+                assert node["additionalProperties"] is False and set(node["required"]) == set(node["properties"])
+            assert not node.keys() & {"default", "$ref", "$defs", "allOf", "oneOf"}
+            walk(list(node.values()))
+
+    walk(output_schema())
+
+
+@pytest.mark.parametrize("kwargs,problem", [
+    ({"status": 401, "code": "invalid_api_key"}, "HTTP 401 (invalid_api_key)"),
+    ({"status": 429, "code": "insufficient_quota"}, "HTTP 429 (insufficient_quota)"),
+    ({"status": 500, "code": "Odd <text>"}, "HTTP 500"),
+    ({"state": "incomplete"}, "max_output_tokens"), ({"refusal": True}, "refusal"), ({"reply_text": "not json"}, "schema"),
+])
+def test_openai_trouble_becomes_an_error(kwargs, problem):
+    r = run_intake(TEXT, openai_client(**kwargs), "openai")
+    assert r.document_type == "unknown" and problem in r.error
+    assert "secret" not in r.error and "Odd" not in r.error
+
+
+@pytest.mark.parametrize("key", [None, "", " "])
+def test_a_missing_openai_key_is_named(monkeypatch, key):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if key is not None:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    assert run_intake(TEXT, provider="openai").error == "OPENAI_API_KEY is not set"
+
+
+@pytest.mark.parametrize("env,expected", [
+    ({}, "anthropic claude-sonnet-5-6"), ({"INTAKE_PROVIDER": "OpenAI", "INTAKE_MODEL": ""}, "openai gpt-6.2-sol"),
+    ({"INTAKE_PROVIDER": "openai", "INTAKE_MODEL": "gpt-x"}, "openai gpt-x"), ({"INTAKE_PROVIDER": "chatgpt"}, "must be one of"),
+])
+def test_choosing_the_provider(env, expected):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("INTAKE_")}
+    code = "from app.config import *; print(INTAKE_PROVIDER, INTAKE_MODEL)"
+    r = subprocess.run([sys.executable, "-c", code], env=clean | env, capture_output=True, text=True)
+    assert expected in r.stdout + r.stderr

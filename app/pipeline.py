@@ -1,5 +1,5 @@
 """One upload, start to finish. Each step commits together with its evidence, and no
-transaction (so no chain lock) is open while Claude or a worker is running."""
+transaction (so no chain lock) is open while the AI model or a worker is running."""
 
 import hashlib
 import io
@@ -322,7 +322,7 @@ def _short(value: Any) -> str:
 
 def replay(session: Session, document_id: uuid.UUID) -> dict[str, Any] | None:
     """Rebuild the decision from evidence alone and run the supervisor again.
-    Claude is never called. Matching proves the logic, not that the PDF was read correctly.
+    No AI is called. Matching proves the logic, not that the PDF was read correctly.
     The session must be REPEATABLE READ: evidence and tables have to be read at one moment."""
     store = EvidenceStore(session)
     entries = store.entries_for(document_id)

@@ -1,6 +1,6 @@
 # AI Compliance Engine
 
-Upload a fund document. Claude classifies it and extracts cited figures, workers check the numbers, and a
+Upload a fund document. An AI model (Claude or OpenAI) classifies it and extracts cited figures, workers check the numbers, and a
 deterministic supervisor (no LLM) either passes it or sends it to a person. Every step is written to a
 hash-chained evidence log. PostgreSQL 16 only. No frontend.
 
@@ -15,7 +15,17 @@ docker compose up -d --wait
 cp .env.example .env
 ```
 
-Put your key from https://platform.claude.com/settings/keys in `.env` as `ANTHROPIC_API_KEY`. Git ignores that file.
+Choose who reads the documents, in `.env`. Git ignores that file, so your key stays on your computer.
+
+| `INTAKE_PROVIDER` | Key | Get one at | Default model |
+|---|---|---|---|
+| `anthropic` (default) | `ANTHROPIC_API_KEY` | https://platform.claude.com/settings/keys | `claude-sonnet-5-6` |
+| `openai` | `OPENAI_API_KEY` | https://platform.openai.com/api-keys | `gpt-6.2-sol` |
+
+Set `INTAKE_MODEL` to use another model. A ChatGPT subscription does not include API use; that is billed separately.
+Everything after reading the document is identical. The evidence log records which model read each one. Accuracy on
+one provider says nothing about the other, so test again after switching.
+
 The app does not read `.env` by itself, so load it in every new terminal, then create the tables:
 
 ```bash
@@ -46,7 +56,7 @@ The seed approver is `SEED DATA - NOT APPROVED` on purpose. Replace it with your
 pytest
 ```
 
-Tests use real PostgreSQL in a separate `<database>_test` database, which they drop and rebuild. Claude is faked.
+Tests use real PostgreSQL in a separate `<database>_test` database, which they drop and rebuild. The AI model is faked.
 
 ## Users
 
@@ -150,7 +160,7 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
   where the form should have them. Printed-and-scanned copies, or a future change to the SEC's form, go to a person.
 - **Tamper-evident, not tamper-proof.** Triggers block edits and the chain exposes partial ones, but a database
   owner could cut the tail or rewrite everything. Save `head_hash` from `/verify-chain` somewhere they cannot write.
-- **Document text is sent to the Claude API.** Check that your client agreements and data policy allow it.
+- **Document text is sent to the provider you choose** (Anthropic or OpenAI). Check that your client agreements and data policy allow it.
 - **Serve it over HTTPS only.** Put a reverse proxy in front. Over plain HTTP anyone on the network can copy a token.
 - **A pass is not reviewed by a second person.** Changed numbers are caught (see above), false ones are not: an
   uploader can type the document's own number the first time and pass. Only numbers from an independent source, such
@@ -160,7 +170,7 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
   can be uploaded again and pass.
 - An uploader's own replay shows the numbers used on other uploads of the same document.
 - **One deployment per customer.** Roles and the evidence log are shared by everyone in a deployment.
-- **No rate limit.** Each upload can cost one Claude call. Set a spend limit on your API key.
+- **No rate limit.** Each upload can cost one AI call. Set a spend limit on your API key.
 - **Access logs** (who opened what, and refused requests) go to standard output. Unlike the evidence log they are not
   tamper-evident, so collect and keep them.
 - **A decision cannot be corrected.** For a mis-click, upload the document again; the two are linked by
@@ -174,4 +184,4 @@ Subclass `Worker` in `app/agents/workers.py`, add it to `WORKERS`, and register 
 - Each document is checked against one playbook, chosen by its type.
 - Evidence cannot be erased. Full text stays in `documents`, but file names, position names and short quotes are
   in the log, as are user names. Masking covers obvious SSNs and account numbers, not personal names.
-- Replay proves the supervisor's logic is reproducible, not that Claude read the document correctly.
+- Replay proves the supervisor's logic is reproducible, not that the AI model read the document correctly.

@@ -1,8 +1,13 @@
 import os
 
 ENGINE_VERSION = "1.2.0"
-# Alias-free model ID; the ID the API reports back is what gets logged per run.
-INTAKE_MODEL = os.environ.get("INTAKE_MODEL", "claude-sonnet-5-6")
+# Who reads documents: the only step that uses AI. The model ID the API reports back is
+# what gets logged per run.
+_DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-6", "openai": "gpt-6.2-sol"}
+INTAKE_PROVIDER = os.environ.get("INTAKE_PROVIDER", "").strip().lower() or "anthropic"
+if INTAKE_PROVIDER not in _DEFAULT_MODELS:
+    raise RuntimeError(f"INTAKE_PROVIDER must be one of: {', '.join(_DEFAULT_MODELS)}")
+INTAKE_MODEL = os.environ.get("INTAKE_MODEL", "").strip() or _DEFAULT_MODELS[INTAKE_PROVIDER]
 MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
 
 # For firms where one person has to do both. Each use needs a reason and is logged as not independent.

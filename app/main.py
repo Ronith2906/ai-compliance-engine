@@ -42,4 +42,4 @@ app.add_middleware(
 
 @app.exception_handler(Refused)
 def refused(_: Request, exc: Refused) -> JSONResponse:
-    return excresponse()
+    return exc.response()

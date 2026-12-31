@@ -1,10 +1,11 @@
-"""Intake agent: classify a document with Claude Sonnet and extract cited figures.
+"""Intake agent: classify a document with Claude or OpenAI and extract cited figures.
 
 The model proposes; code disposes. Every figure must come with a verbatim quote that
 is present in the PDF text and contains the figure, otherwise it is rejected.
 """
 
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -12,9 +13,10 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 import anthropic
+import openai
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from app.config import INTAKE_MODEL
+from app.config import INTAKE_MODEL, INTAKE_PROVIDER
 
 PROMPT_VERSION = "intake-2"
 
@@ -99,15 +101,34 @@ def output_schema() -> dict[str, Any]:
     return walk(raw)
 
 
-def run_intake(text: str, client: anthropic.Anthropic | None = None) -> IntakeResult:
-    """Never raises for model or API trouble: returns `error`, which escalates to a human."""
+class _Trouble(Exception):
+    def __init__(self, error: str, model: str | None = None):
+        super().__init__(error)
+        self.error, self.model = error, model
+
+
+def run_intake(text: str, client: Any = None, provider: str = INTAKE_PROVIDER) -> IntakeResult:
+    """Never raises for model or API trouble: returns `error`, which escalates to a human.
+    Both providers get the same instructions and schema, and the same checks on the answer."""
+    try:
+        model, body = _PROVIDERS[provider](f"<document>\n{text}\n</document>", client)
+    except _Trouble as exc:
+        return IntakeResult("unknown", model=exc.model, error=exc.error)
+    try:
+        parsed = IntakeOutput.model_validate(json.loads(body))
+    except (json.JSONDecodeError, ValidationError):
+        return IntakeResult("unknown", model=model, error="Model output did not match the schema")
+    return check_output(parsed, text, model)
+
+
+def _ask_claude(document: str, client: anthropic.Anthropic | None) -> tuple[str, str]:
     try:
         client = client or anthropic.Anthropic()
         response = client.messages.create(
             model=INTAKE_MODEL,
             max_tokens=16000,
             system=SYSTEM,
-            messages=[{"role": "user", "content": f"<document>\n{text}\n</document>"}],
+            messages=[{"role": "user", "content": document}],
             # SDK 0.42 predates output_config, so it goes through extra_body.
             extra_body={
                 "output_config": {
@@ -117,24 +138,54 @@ def run_intake(text: str, client: anthropic.Anthropic | None = None) -> IntakeRe
             },
         )
     except anthropic.APIStatusError as exc:
-        return IntakeResult("unknown", error=f"Claude API returned HTTP {exc.status_code}")
-    except anthropic.APIConnectionError:
-        return IntakeResult("unknown", error="Could not reach the Claude API")
+        raise _Trouble(f"Claude API returned HTTP {exc.status_code}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise _Trouble("Could not reach the Claude API") from exc
     except TypeError as exc:
         if "authentication method" in str(exc):  # how this SDK version reports a missing key
-            return IntakeResult("unknown", error="ANTHROPIC_API_KEY is not set")
+            raise _Trouble("ANTHROPIC_API_KEY is not set") from exc
         raise
     except anthropic.AnthropicError as exc:
-        return IntakeResult("unknown", error=f"Claude client error: {type(exc).__name__}")
+        raise _Trouble(f"Claude client error: {type(exc).__name__}") from exc
 
     if response.stop_reason != "end_turn":
-        return IntakeResult("unknown", model=response.model, error=f"Model stopped with {response.stop_reason}")
-    body = "".join(b.text for b in response.content if b.type == "text")
+        raise _Trouble(f"Model stopped with {response.stop_reason}", response.model)
+    return response.model, "".join(b.text for b in response.content if b.type == "text")
+
+
+def _ask_openai(document: str, client: openai.OpenAI | None) -> tuple[str, str]:
+    if client is None and not os.environ.get("OPENAI_API_KEY", "").strip():
+        raise _Trouble("OPENAI_API_KEY is not set")
     try:
-        parsed = IntakeOutput.model_validate(json.loads(body))
-    except (json.JSONDecodeError, ValidationError):
-        return IntakeResult("unknown", model=response.model, error="Model output did not match the schema")
-    return check_output(parsed, text, response.model)
+        client = client or openai.OpenAI()
+        response = client.responses.create(
+            model=INTAKE_MODEL,
+            max_output_tokens=32000,  # includes the model's reasoning
+            instructions=SYSTEM,
+            input=document,
+            reasoning={"effort": "medium"},
+            text={"format": {"type": "json_schema", "name": "intake", "strict": True, "schema": output_schema()}},
+            store=False,  # client documents should not be kept as retrievable responses
+        )
+    except openai.APIStatusError as exc:
+        # The code tells a missing balance (insufficient_quota) from a bad key or model name.
+        code = exc.code if isinstance(exc.code, str) and re.fullmatch(r"[a-z_]{1,50}", exc.code) else None
+        raise _Trouble(f"OpenAI API returned HTTP {exc.status_code}" + (f" ({code})" if code else "")) from exc
+    except openai.APIConnectionError as exc:
+        raise _Trouble("Could not reach the OpenAI API") from exc
+    except openai.OpenAIError as exc:
+        raise _Trouble(f"OpenAI client error: {type(exc).__name__}") from exc
+
+    if response.status != "completed":
+        reason = response.incomplete_details.reason if response.incomplete_details else response.status
+        raise _Trouble(f"Model stopped with {reason}", response.model)
+    parts = [part for item in response.output if item.type == "message" for part in item.content]
+    if any(part.type == "refusal" for part in parts):
+        raise _Trouble("Model stopped with refusal", response.model)
+    return response.model, "".join(part.text for part in parts if part.type == "output_text")
+
+
+_PROVIDERS = {"anthropic": _ask_claude, "openai": _ask_openai}
 
 
 def check_output(out: IntakeOutput, text: str, model: str | None) -> IntakeResult:

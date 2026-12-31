@@ -45,15 +45,19 @@ def documents(sessions):
 def test_every_route_needs_a_token(api):  # noqa: F811
     from app.main import app
 
+    def flat(routes):  # newer FastAPI keeps an included router as one entry
+        for route in routes:
+            yield from flat(route.original_router.routes) if hasattr(route, "original_router") else [route]
+
     checked = 0
-    for route in app.routes:
+    for route in flat(app.routes):
         path = route.path.replace("{document_id}", str(uuid.uuid4())).replace("{decision_id}", str(uuid.uuid4()))
         for method in route.methods:
             for header in ("", "Bearer", "Bearer ", "Bearer wrong", "Basic abc"):
                 r = api.request(method, path, headers={"Authorization": header})
                 assert r.status_code == (200 if route.path in auth._OPEN_PATHS else 401), (method, path)
                 checked += 1
-    assert checked >= 50
+    assert checked >= 50 and "/upload" in {r.path for r in flat(app.routes)}
     assert api.get("/no-such-page", headers={"Authorization": ""}).status_code == 401
     assert api.get("/verify-chain", headers={"Authorization": ""}).headers["www-authenticate"] == "Bearer"
 
