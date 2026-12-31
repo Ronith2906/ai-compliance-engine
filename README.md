@@ -2,7 +2,8 @@
 
 Upload a fund document. An AI model (Claude or OpenAI) classifies it and extracts cited figures, workers check the numbers, and a
 deterministic supervisor (no LLM) either passes it or sends it to a person. Every step is written to a
-hash-chained evidence log. PostgreSQL 16 only. No frontend.
+hash-chained evidence log. PostgreSQL 16 only. `frontend/index.html` is a
+simple page for trying it out: start the service, then open the file in a browser.
 
 ## Setup
 

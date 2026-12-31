@@ -26,6 +26,8 @@
   .status.show { display: block; }
   .status.ok { background: rgba(34,197,94,0.15); color: var(--green); }
   .status.err { background: rgba(239,68,68,0.15); color: var(--red); }
+  .status.warn { background: rgba(245,158,11,0.15); color: var(--amber); }
+  .status { white-space: pre-wrap; }
   .status.info { background: rgba(59,130,246,0.15); color: var(--accent); }
   pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 14px; font-size: 0.78rem; overflow-x: auto; max-height: 400px; white-space: pre-wrap; word-break: break-word; }
   .chain-ok { color: var(--green); } .chain-bad { color: var(--red); }
@@ -101,62 +103,83 @@
     <div><button class="secondary" onclick="loadDecisions()">Refresh</button></div>
   </div>
   <div id="decisionsList"></div>
+  <div id="decidePanel" class="panel hidden" style="margin-top:20px">
+    <h3 id="decideTitle"></h3>
+    <p id="decideSummary" class="sub"></p>
+    <label>The PDF you reviewed</label>
+    <input type="file" id="reviewedFile" accept=".pdf">
+    <label style="margin-top:14px">Rationale</label>
+    <textarea id="rationale" rows="2"></textarea>
+    <label>What you checked by hand, and against what (needed to accept anything the system could not check)</label>
+    <textarea id="manualCheck" rows="2"></textarea>
+    <label>Only if you uploaded this yourself: why nobody else can decide</label>
+    <input type="text" id="selfReason">
+    <button class="success" id="acceptBtn" onclick="decide('accepted')">Accept</button>
+    <button class="danger" onclick="decide('rejected')">Reject</button>
+    <button class="secondary" onclick="closeDecision()">Cancel</button>
+  </div>
   <div id="decisionsStatus" class="status"></div>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
-function api() { return $baseUrl.value.replace(/\/$/, ''); }
-function headers() { return { 'Authorization': 'Bearer ' + $token.value }; }
+function api() { return $('baseUrl').value.replace(/\/$/, ''); }
+function headers() { return { 'Authorization': 'Bearer ' + $('token').value }; }
 
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', t.textContent.toLowerCase().includes(name)));
   ['upload','replay','chain','decisions'].forEach(t => $(`tab-${t}`).classList.toggle('hidden', t !== name));
+  if (name === 'decisions') loadDecisions();
 }
 
 function saveCreds() {
-  localStorage.setItem('ace_base', $baseUrl.value);
-  localStorage.setItem('ace_token', $token.value);
-  $credStatus.textContent = 'Saved'; $credStatus.className = 'status info'; $credStatus.style.display = 'inline';
-  setTimeout(() => $credStatus.style.display = 'none', 2000);
+  closeDecision(); $('decisionsList').innerHTML = ''; $('decisionsStatus').className = 'status';
+  localStorage.setItem('ace_base', $('baseUrl').value);
+  localStorage.setItem('ace_token', $('token').value);
+  $('credStatus').textContent = 'Saved'; $('credStatus').className = 'status info'; $('credStatus').style.display = 'inline';
+  setTimeout(() => $('credStatus').style.display = 'none', 2000);
 }
 
 function loadCreds() {
-  const b = localStorage.getItem('ace_base'); const t = localStorage.getItem('ace_token);
-  if (b) $baseUrl.value = b; if (t) $token.value = t;
+  const b = localStorage.getItem('ace_base'); const t = localStorage.getItem('ace_token');
+  if (b) $('baseUrl').value = b; if (t) $('token').value = t;
 }
 
 async function doUpload() {
-  const file = $pdfFile.files[0];
+  const file = $('pdfFile').files[0];
   if (!file) { showStatus('uploadStatus', 'err', 'Pick a PDF first'); return; }
   if (!file.name.toLowerCase().endsWith('.pdf')) { showStatus('uploadStatus', 'err', 'File must be a PDF'); return; }
   const fd = new FormData();
   fd.append('file', file);
-  fd.append('source_values', $sourceValues.value || '');
-  if ($submittedBy.value) fd.append('submitted_by', $submittedBy.value);
+  fd.append('source_values', $('sourceValues').value.trim() || '{}');
+  if ($('submittedBy').value) fd.append('submitted_by', $('submittedBy').value);
   showStatus('uploadStatus', 'info', 'Processing...');
   try {
     const res = await fetch(`${api()}/upload`, { method: 'POST', headers: headers(), body: fd });
     const data = await res.json();
-    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
-    showStatus('uploadStatus', 'ok', `Processed — document ${data.document_id || data.id || 'created'}`);
-    $uploadResult.textContent = JSON.stringify(data, null, 2);
-    $uploadResult.classList.remove('hidden);
-    if (data.document_id) { $replayDocId.value = data.document_id; }
+    if (!res.ok) throw new Error(problem(res, data));
+    showStatus('uploadStatus', data.status === 'passed' ? 'ok' : 'warn', `${data.status.toUpperCase()} — ${data.summary}`);
+    $('uploadResult').textContent = JSON.stringify(data, null, 2);
+    $('uploadResult').classList.remove('hidden');
+    if (data.document_id) { $('replayDocId').value = data.document_id; }
   } catch (e) { showStatus('uploadStatus', 'err', e.message); }
 }
 
 async function doReplay() {
-  const id = $replayDocId.value.trim();
+  const id = $('replayDocId').value.trim();
   if (!id) { showStatus('replayStatus', 'err', 'Enter a document ID'); return; }
   showStatus('replayStatus', 'info', 'Replaying...');
   try {
     const res = await fetch(`${api()}/replay/${id}`, { headers: headers() });
     const data = await res.json();
-    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
-    showStatus('replayStatus', 'ok', 'Replay complete — chain reconstructed below.');
-    $replayResult.textContent = JSON.stringify(data, null, 2);
-    $replayResult.classList.remove('hidden);
+    if (!res.ok) throw new Error(problem(res, data));
+    const failed = ['supervisor_decision_reproduced', 'evidence_valid', 'human_decisions_match_evidence', 'uploader_matches_evidence']
+      .filter(k => data[k] !== true);
+    showStatus('replayStatus', failed.length ? 'err' : 'ok', failed.length
+      ? `Replay did NOT confirm: ${failed.join(', ')}. See details.`
+      : 'Replay matches the record: same decision, evidence intact.');
+    $('replayResult').textContent = JSON.stringify(data, null, 2);
+    $('replayResult').classList.remove('hidden');
   } catch (e) { showStatus('replayStatus', 'err', e.message); }
 }
 
@@ -165,61 +188,88 @@ async function doVerifyChain() {
   try {
     const res = await fetch(`${api()}/verify-chain`, { headers: headers() });
     const data = await res.json();
-    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
-    const ok = data.intact !== false && data.verified !== false;
+    if (!res.ok) throw new Error(problem(res, data));
+    const ok = data.valid === true;
     showStatus('chainStatus', ok ? 'ok' : 'err', ok ? 'Chain intact — all hashes verify.' : 'Chain BROKEN — see details.');
-    $chainResult.textContent = JSON.stringify(data, null, 2);
-    $chainResult.classList.remove('hidden);
+    $('chainResult').textContent = JSON.stringify(data, null, 2);
+    $('chainResult').classList.remove('hidden');
   } catch (e) { showStatus('chainStatus', 'err', e.message); }
 }
 
 async function loadDecisions() {
-  const status = $decFilter.value;
+  const status = $('decFilter').value;
   showStatus('decisionsStatus', 'info', 'Loading...');
   try {
     const res = await fetch(`${api()}/decisions?status=${status}`, { headers: headers() });
     const data = await res.json();
-    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
+    if (!res.ok) throw new Error(problem(res, data));
     renderDecisions(data);
-    showStatus('decisionsStatus', 'ok', `${(data.items || data.decisions || []).length} ${status} decision(s)`);
+    showStatus('decisionsStatus', 'ok', `${data.items.length} ${status} decision(s)`);
   } catch (e) { showStatus('decisionsStatus', 'err', e.message); }
 }
 
-function renderDecisions(data) {
-  const items = data.items || data.decisions || [];
-  const el = $decisionsList;
-  if (!items.length) { el.innerHTML = '<p style="color:var(--muted)">No decisions in this queue.</p>'; return; }
-  let html = '<table><tr><th>ID</th><th>Document</th><th>Rule</th><th>Status</th><th>Action</th></tr>';
-  items.forEach(d => {
-    const sid = d.id || d.decision_id;
-    html += `<tr>
-      <td class="mono">${String(sid).slice(0, 8)}…</td>
-      <td class="mono">${String(d.document_id || '').slice(0, 8)}…</td>
-      <td>${d.rule_id || '—'}</td>
-      <td><span class="badge ${d.status || 'pending'}">${d.status || 'pending'}</span></td>
-      <td>${d.status === 'pending' ? `
-        <button class="success" onclick="decide('${sid}','accepted')">Accept</button>
-        <button class="danger" onclick="decide('${sid}','rejected')">Reject</button>` : ''}</td>
-    </tr>`;
-  });
-  html += '</table>';
-  el.innerHTML = html;
+// File names and reasons come from outside, so they are escaped before going into the page.
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-async function decide(id, verdict) {
-  const rationale = prompt(`Rationale for ${verdict}:`);
-  if (rationale === null) return;
-  const docSha = prompt('Document SHA-256 (the file you reviewed):') || '';
-  const manual = prompt('What did you check by hand, and against what?') || '';
+function problem(res, data) {
+  const d = data.detail ?? data;
+  return `${res.status}: ${typeof d === 'string' ? d : JSON.stringify(d, null, 2)}`;
+}
+
+function renderDecisions(data) {
+  const el = $('decisionsList');
+  if (!data.items.length) { el.innerHTML = '<p style="color:var(--muted)">No decisions in this queue.</p>'; return; }
+  el.innerHTML = '<table><tr><th>Document</th><th>Why it needs a person</th><th>Role</th><th>Status</th><th>Action</th></tr>' +
+    data.items.map(d => `<tr>
+      <td>${esc(d.filename)}<br><span class="mono">${esc(d.document_id)}</span></td>
+      <td>${esc(d.summary)}${d.accept_blocked ? `<br><em>${esc(d.accept_blocked)}</em>` : ''}</td>
+      <td>${esc(d.assigned_to)}</td>
+      <td><span class="badge ${esc(d.decision || d.status)}">${esc(d.decision || d.status)}</span>${d.decided_by ? `<br>${esc(d.decided_by)}: ${esc(d.rationale)}` : ''}</td>
+      <td>${d.status === 'pending' ? `<button onclick="openDecision('${esc(d.decision_id)}')">Decide</button>` : ''}</td>
+    </tr>`).join('') + '</table>';
+  items = Object.fromEntries(data.items.map(d => [d.decision_id, d]));
+}
+
+let items = {};
+let current = null;
+
+function openDecision(id) {
+  current = items[id];
+  $('decideTitle').textContent = `${current.filename} — ${current.assigned_to}`;
+  $('decideSummary').textContent = current.summary;
+  ['reviewedFile', 'rationale', 'manualCheck', 'selfReason'].forEach(f => $(f).value = '');
+  $('acceptBtn').disabled = Boolean(current.accept_blocked);
+  $('decidePanel').classList.remove('hidden');
+  $('decidePanel').scrollIntoView();
+}
+
+function closeDecision() { current = null; $('decidePanel').classList.add('hidden'); }
+
+// The reviewer picks the PDF they read, so its fingerprint is taken from that file, not copied from the server.
+async function sha256(file) {
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function decide(verdict) {
+  const file = $('reviewedFile').files[0];
+  if (!file) { showStatus('decisionsStatus', 'err', 'Choose the PDF you reviewed'); return; }
+  if (!$('rationale').value.trim()) { showStatus('decisionsStatus', 'err', 'Enter a rationale'); return; }
   try {
-    const res = await fetch(`${api()}/decisions/${id}`, {
+    const res = await fetch(`${api()}/decisions/${current.decision_id}`, {
       method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision: verdict, rationale, document_sha256: docSha, manual_check: manual })
+      body: JSON.stringify({
+        decision: verdict, rationale: $('rationale').value, document_sha256: await sha256(file),
+        manual_check: $('manualCheck').value.trim() || null, self_review_reason: $('selfReason').value.trim() || null,
+      })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(JSON.stringify(data, null, 2));
-    showStatus('decisionsStatus', 'ok', `Decision ${verdict} recorded`);
-    loadDecisions();
+    if (!res.ok) throw new Error(problem(res, data));
+    closeDecision();
+    await loadDecisions();
+    showStatus('decisionsStatus', 'ok', `Recorded: ${verdict}. Document is now ${data.document_status}.`);
   } catch (e) { showStatus('decisionsStatus', 'err', e.message); }
 }
 
