@@ -5,6 +5,15 @@ deterministic supervisor (no LLM) either passes it or sends it to a person. Ever
 hash-chained evidence log. PostgreSQL 16 only. `frontend/index.html` is a
 simple page for trying it out: start the service, then open the file in a browser.
 
+## Quick try
+
+With Docker running and your key in `.env` (copy `.env.example`), this does all the steps below, uploads a made-up
+fund statement, prints the result and opens the page. It is for your own computer, not for production.
+
+```bash
+python3.12 try_it.py    # Windows: py -3.12 try_it.py
+```
+
 ## Setup
 
 Needs Python 3.12 and Docker.

@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 .env
 samples/*.pdf
+!samples/sample-nav.pdf
+test-tokens.json
