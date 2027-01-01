@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-T02",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T02 | Commercial auto | Date of loss: May 3, 2026 | Insured: Mockford Bakery Supply (owner Jordan Mockford), policy EX-CA-000202\nInsured vehicle: 2023 Ford Transit delivery van, plate TEST-201. Adverse vehicle: 2019 Isuzu box truck, plate TEST-202, owned by Testwood Freight LLC, driven by its employee Lee Dummond.\n\nADJUSTER NOTES\n05/04/2026 - Loss reported by the insured's fleet manager, 555-0104. The van was hit on the driver side in the intersection of Harbor Road and Pine Street.\n05/05/2026 - Insured driver Casey Prototyne gave a recorded statement: \"My light was green. I was halfway through the intersection when the truck came through the red and hit my door.\"\n05/07/2026 - Traffic engineer confirmed the signal at Harbor Road and Pine Street was working normally that day.\n05/09/2026 - The box truck is owned by Testwood Freight LLC and insured with Brambleway Insurance, policy BW-EX-88310. Lee Dummond was on a delivery route for Testwood Freight LLC at the time.\n05/20/2026 - Field appraiser: driver-side intrusion on the van matches a perpendicular strike from the truck's front bumper, consistent with the insured's account.\n06/12/2026 - Van declared a total loss. Actual cash value settled at $47,900.00 net of the $1,000 deductible.\n06/19/2026 - Paid $47,900.00 to the insured and lienholder for the total loss of the van.\n06/20/2026 - Demand to go to Brambleway Insurance. High-value file.\n\nPOLICE REPORT EXCERPT (Harbor City PD, report HCPD-EX-26-0503)\nUnit 2 (Isuzu box truck, driver Lee Dummond) entered the intersection against a steady red signal and struck Unit 1 in the driver side. Unit 2 driver was issued a citation for failing to stop at a red signal.\n\nWITNESS STATEMENT\nAvery Testa, driver waiting at the light on Pine Street, 555-0105: \"I was stopped at the red on Pine. The truck on Harbor Road had a red too and just kept going into the van.\"\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.88,
+    "collectability": 0.92,
+    "net_recovery": 36513.84,
+    "days_to_deadline": 853,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "citation": true,
+      "impact_consistent": true,
+      "insured_statement": true,
+      "witness": true
+    }
+  }
+}

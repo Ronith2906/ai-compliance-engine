@@ -6,3 +6,4 @@ __pycache__/
 samples/*.pdf
 !samples/sample-nav.pdf
 test-tokens.json
+claim-results.json

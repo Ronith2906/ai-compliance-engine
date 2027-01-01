@@ -1,0 +1,20 @@
+{
+  "claim_id": "CLM-T09",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T09 | Auto collision | Date of loss: August 30, 2026 | Insured: Harper Example, policy EX-AUTO-000909\nInsured vehicle: 2019 Ford Fusion, plate TEST-901. Adverse vehicle: 2020 Ram 1500, plate TEST-902.\n\nADJUSTER NOTES\n08/31/2026 - Insured was driving down the aisle of the Example Market lot when a pickup backed out of a space into her front passenger door.\n08/31/2026 - Insured statement: \"I was going slow down the aisle and the truck backed right out into me. I honked but he didn't stop.\"\n09/02/2026 - Police report received, SPD-EX-26-0830. Officer issued a citation to the driver of Unit 1 (our insured, Harper Example) for an expired registration. No citation was issued to the driver of Unit 2 for the collision.\n09/02/2026 - Report narrative: Unit 2 driver Logan Mockett stated he \"didn't see her coming\" when backing out.\n09/04/2026 - Witness Dakota Fixturo, cart attendant, 555-0112: \"The truck backed out fast without looking and hit the car that was driving by.\"\n09/06/2026 - Adverse carrier is Tessellate Mutual, policy TM-EX-70455.\n09/09/2026 - Photos show a dent in the front passenger door at the height of the Ram's rear bumper, consistent with the insured's account.\n09/24/2026 - Paid $5,480.00 to the insured for repairs, net of the $500 deductible.\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.96,
+    "collectability": 0.92,
+    "net_recovery": 4270.74,
+    "days_to_deadline": 972,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "citation": true,
+      "impact_consistent": true,
+      "insured_statement": true,
+      "adverse_admission": true,
+      "witness": true
+    }
+  }
+}

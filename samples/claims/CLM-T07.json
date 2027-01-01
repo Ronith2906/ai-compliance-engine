@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-T07",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T07 | Auto collision | Date of loss: June 11, 2026 | Insured: Casey Placeholt, policy EX-AUTO-000707\nInsured vehicle: 2022 Hyundai Elantra, plate TEST-701. Adverse vehicle: 2008 Pontiac G6, plate TEST-702.\n\nADJUSTER NOTES\n06/12/2026 - Insured was stopped at the stop sign on Maple Lane when the Pontiac hit her from behind.\n06/12/2026 - Insured statement: \"I was stopped at the sign, waiting for a car to pass, and he just rolled right into me.\"\n06/15/2026 - Police report received. Sam Dummond, driver of the Pontiac, was cited for driving without insurance and for following too closely.\n06/15/2026 - Dummond told the officer: \"My brakes are bad, I couldn't stop in time.\"\n06/17/2026 - Photos show rear bumper damage on the Elantra consistent with a low-speed rear-end collision.\n06/18/2026 - State motor vehicle records show no insurance on file for the Pontiac. Dummond confirmed by phone, 555-0110, that he has no insurance.\n07/01/2026 - Paid $5,600.00 to the insured under collision coverage, net of the $500 deductible.\n07/08/2026 - Asset check: no property or employer found for Dummond. Any recovery would have to come from him personally, likely through a payment plan or a judgment.\n",
+  "desk": {
+    "decision": "hold",
+    "liability_score": 0.92,
+    "collectability": 0.55,
+    "net_recovery": 2259.6,
+    "days_to_deadline": 892,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "citation": true,
+      "impact_consistent": true,
+      "insured_statement": true,
+      "adverse_admission": true
+    }
+  }
+}
