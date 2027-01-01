@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-T08",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T08 | Auto collision | Date of loss: November 5, 2026 | Insured: Jamie Testwell, policy EX-AUTO-000808\nInsured vehicle: 2020 Volkswagen Jetta, plate TEST-801. Adverse vehicle: plate TEST-802, make not recorded.\n\nADJUSTER NOTES\n11/06/2026 - Phone call with the insured, 555-0111. Insured says another car merged into her lane and scraped the passenger side. Insured thinks the other driver was probably on her phone.\n11/06/2026 - Insured got the other driver's name, Avery Placeholt, and her insurance card: Ferncastle Indemnity, policy FI-EX-67720.\n11/06/2026 - Insured says a police officer came to the scene. Police report requested, not yet received.\n11/06/2026 - Insured says \"some people saw it\" but did not get any names or phone numbers.\n11/20/2026 - Paid $6,100.00 to the insured for repairs, net of the $500 deductible.\n11/21/2026 - Intake clerk marked citation, admission and witness as on file based on the phone call. No documents received yet. No recorded statement taken.\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.92,
+    "collectability": 0.92,
+    "net_recovery": 4569.04,
+    "days_to_deadline": 1039,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "citation": true,
+      "insured_statement": true,
+      "adverse_admission": true,
+      "witness": true
+    }
+  }
+}

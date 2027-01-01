@@ -1,0 +1,17 @@
+{
+  "claim_id": "CLM-T06",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T06 | Auto, parked car hit and run | Date of loss: September 27, 2026 | Insured: Alex Demoyer, policy EX-AUTO-000606\nInsured vehicle: 2016 Nissan Rogue, plate TEST-601.\n\nADJUSTER NOTES\n09/27/2026 - Insured found the driver-side mirror and front door damaged in the morning. The car was parked overnight on the street outside 100 Example Street, Springfield.\n09/27/2026 - Insured statement: \"It was fine when I parked at 10 p.m. In the morning the mirror was hanging off and there was white paint on the door.\"\n09/28/2026 - Police report filed, SPD-EX-26-0927. No suspect, no plate, no witnesses.\n10/01/2026 - Neighbors asked about doorbell cameras. None caught the street.\n10/04/2026 - Photos show a side-swipe with white paint transfer, consistent with a passing vehicle.\n10/15/2026 - Paid $3,100.00 to the insured for repairs, net of the $500 deductible.\n10/16/2026 - No adverse party can be identified. No recovery possible unless the other vehicle is found.\n",
+  "desk": {
+    "decision": "close",
+    "liability_score": 0.08,
+    "collectability": 0.08,
+    "net_recovery": -454.16,
+    "days_to_deadline": 1000,
+    "adverse_party_named": false,
+    "proof_of_payment": true,
+    "signals": {
+      "impact_consistent": true,
+      "insured_statement": true
+    }
+  }
+}

@@ -135,6 +135,8 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/claims/CLM-19550/la
 - The `subrogation_claim` playbook (seeded, not approved) sends a release to the Recovery Examiner for an unsupported signal or a missing party or payment quote, and to the Claims Manager inside 30 days of the deadline or at a net of $10,000 or more. Holds and closes are logged, not escalated.
 - `/replay`, `/verify-chain` and `/decisions` work for claims as for documents.
 
+Eleven made-up claim files for trying the AI step are in [samples/claims](samples/claims/README.md). Run them all with your key: `python3.12 try_claims.py`.
+
 ## Resolving escalations
 
 See your queue, open one item, and decide it:

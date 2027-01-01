@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-T05",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T05 | Auto collision | Date of loss: July 19, 2026 | Insured: Rowan Sampleton, policy EX-AUTO-000505\nInsured vehicle: 2019 Toyota Camry, plate TEST-501. Adverse vehicle: 2021 Dodge Charger, plate TEST-502.\n\nADJUSTER NOTES\n07/20/2026 - Insured reports she was moving from the center lane to the left lane on Route 9 when a car coming up fast in the left lane hit her rear driver-side corner.\n07/20/2026 - Insured statement: \"I signaled and checked my mirror. He came out of nowhere, he must have been doing 80.\"\n07/25/2026 - Police report received. Emerson Testa, driver of the Charger, was cited for speeding, 78 in a 55 zone.\n07/25/2026 - The officer's narrative also says Unit 1 (our insured) began the lane change with too little room, and that this contributed to the collision. Our insured was not cited.\n07/28/2026 - Witness Jesse Mockford, 555-0109, was driving behind both cars: \"The Charger was flying. The Camry moved over and the Charger couldn't stop in time.\"\n08/02/2026 - Photos show damage to the rear driver-side corner of the Camry and the front passenger side of the Charger, consistent with a lane-change collision.\n08/05/2026 - Adverse carrier is Quillmark Casualty, policy QC-EX-40982.\n08/21/2026 - Paid $9,200.00 to the insured for repairs, net of the $500 deductible.\n08/24/2026 - Liability assessment by the handling adjuster: adverse driver about 70 percent at fault for speeding, our insured about 30 percent for an unsafe lane change. Recovery should be reduced for comparative fault.\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.88,
+    "collectability": 0.92,
+    "net_recovery": 6730.32,
+    "days_to_deadline": 930,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "citation": true,
+      "impact_consistent": true,
+      "insured_statement": true,
+      "witness": true
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-T03",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T03 | Auto collision | Date of loss: January 20, 2024 | Insured: Quinn Fixturo, policy EX-AUTO-000303\nInsured vehicle: 2020 Subaru Outback, plate TEST-301. Adverse vehicle: 2015 Chevrolet Tahoe, plate TEST-302.\n\nADJUSTER NOTES\n01/22/2024 - Insured reports her parked car was struck by an SUV backing out of the space across the aisle, level 2 of the Center Plaza garage. No police response on private property.\n01/22/2024 - Insured statement: \"I was walking back to my car and watched the Tahoe back straight out into my rear door.\"\n01/24/2024 - Spoke with the adverse driver, Drew Placeholt, 555-0106. Placeholt said: \"I backed out and didn't check my camera. I hit her car, that's on me.\"\n01/24/2024 - Placeholt's carrier is Tessellate Mutual, policy TM-EX-55021.\n01/30/2024 - Garage attendant Robin Mockett, 555-0107, emailed from robin.mockett@example.com: \"I saw the black Tahoe reverse into the parked Subaru. The Subaru was empty and parked.\"\n02/14/2024 - Photos show a crease in the rear passenger door and quarter panel at bumper height, consistent with a vehicle reversing into a parked car.\n03/04/2024 - Paid $7,350.00 to the insured for repairs to the Outback, net of the $500 deductible.\n12/18/2026 - File found in a closed-file review. Subrogation was never opened. Three-year deadline on the desk model falls on January 20, 2027. Needs immediate filing or a tolling agreement.\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.8,
+    "collectability": 0.92,
+    "net_recovery": 4765.6,
+    "days_to_deadline": 19,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "impact_consistent": true,
+      "insured_statement": true,
+      "adverse_admission": true,
+      "witness": true
+    }
+  }
+}

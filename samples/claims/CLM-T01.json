@@ -1,0 +1,20 @@
+{
+  "claim_id": "CLM-T01",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T01 | Auto collision | Date of loss: August 14, 2026 | Insured: Morgan Example, policy EX-AUTO-000101\nInsured vehicle: 2021 Mazda 3, plate TEST-101. Adverse vehicle: 2017 Ford Escape, plate TEST-102.\n\nADJUSTER NOTES\n08/15/2026 - First notice of loss by phone from the insured, 555-0101. Insured was stopped at the red light on Elm Street at 4th Avenue when the vehicle behind struck the rear bumper.\n08/15/2026 - Recorded statement taken from the insured: \"I was fully stopped at the light for a few seconds and got hit from behind. I never moved.\"\n08/18/2026 - Police report received from Springfield PD, report SPD-EX-26-0814.\n08/19/2026 - Called the adverse driver, Riley Sampleton, at 555-0102. Sampleton confirmed the Escape is insured with Quillmark Casualty, policy QC-EX-20417.\n08/22/2026 - Photos reviewed. Damage is a flat, centered rear impact on the insured vehicle and matching front-end damage on the Escape. Damage is consistent with a rear-end collision at low to moderate speed.\n09/02/2026 - Repair estimate from Example Auto Body approved at $4,860.00 after the $500 deductible.\n09/10/2026 - Indemnity of $4,860.00 was paid to Example Auto Body for the insured's repairs on September 10, 2026.\n09/11/2026 - Opened subrogation against Quillmark Casualty.\n\nPOLICE REPORT EXCERPT (SPD-EX-26-0814)\nUnit 2 (Riley Sampleton) failed to stop and struck Unit 1, which was stopped for a red signal. Unit 2 driver was cited for following too closely. Unit 2 driver stated to this officer that she was adjusting the radio and did not see traffic stop.\n\nWITNESS STATEMENT\nTaylor Demoyer, pedestrian at the corner, phone 555-0103: \"The blue car was stopped at the red. The gray SUV came up and hit it from behind without slowing down.\"\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.96,
+    "collectability": 0.92,
+    "net_recovery": 3747.95,
+    "days_to_deadline": 956,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "citation": true,
+      "impact_consistent": true,
+      "insured_statement": true,
+      "adverse_admission": true,
+      "witness": true
+    }
+  }
+}

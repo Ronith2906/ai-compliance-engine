@@ -1,0 +1,19 @@
+{
+  "claim_id": "CLM-T11",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T11 | Homeowners, water damage | Date of loss: April 8, 2026 | Insured: Taylor Prototyne, policy EX-HO-001111\nLoss location: 200 Example Avenue, Springfield. No relation between the insured and the contractor, despite the shared name.\n\nADJUSTER NOTES\n04/08/2026 - Insured reports water pouring from under the kitchen sink two days after a new dishwasher was installed by Prototyne Plumbing Co.\n04/09/2026 - Insured statement: \"The plumber finished on Monday. On Wednesday morning the kitchen floor was flooded and water was coming from the new dishwasher line.\"\n04/15/2026 - Independent plumber's report: the compression fitting on the dishwasher supply line was hand-tight only and had not been tightened with a wrench. The failure matches the water pattern on the floor and in the cabinet.\n04/16/2026 - The signed work order between the insured and Prototyne Plumbing Co., section 7, says the contractor will indemnify the homeowner for property damage caused by its workmanship.\n04/18/2026 - Email from the contractor's foreman, Kit Dummond, kit.dummond@example.com: \"Our tech says he ran out of time and meant to come back and snug up that fitting. We should have caught it.\"\n04/22/2026 - Prototyne Plumbing Co. carries general liability with Brambleway Insurance, policy BW-EX-60218.\n05/30/2026 - Flooring, cabinet and drywall repairs completed. Estimate approved at $8,400.00 after the $1,000 deductible.\n06/02/2026 - Payment issued from the claims system. Payment record is in the ledger and was not included in this export.\n",
+  "desk": {
+    "decision": "release",
+    "liability_score": 0.82,
+    "collectability": 0.92,
+    "net_recovery": 5650.96,
+    "days_to_deadline": 828,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "impact_consistent": true,
+      "insured_statement": true,
+      "adverse_admission": true,
+      "contractual_indemnity": true
+    }
+  }
+}

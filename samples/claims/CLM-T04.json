@@ -1,0 +1,18 @@
+{
+  "claim_id": "CLM-T04",
+  "notes": "FICTIONAL TEST FILE. All people, businesses, places, plates and numbers are made up.\n\nCLAIM CLM-T04 | Auto collision | Date of loss: October 2, 2026 | Insured: Sky Testwood, policy EX-AUTO-000404\nInsured vehicle: 2018 Honda Accord, plate TEST-401. Adverse vehicle: 2022 Kia Sportage, plate TEST-402.\n\nADJUSTER NOTES\n10/03/2026 - Insured says she entered the intersection of Lake Avenue and Birch Road on a green light and was struck on the passenger side.\n10/03/2026 - Insured statement: \"My light was green, I'm sure of it. The Kia ran the light.\"\n10/06/2026 - Adverse driver Parker Dummond, 555-0108, insured with Ferncastle Indemnity, policy FI-EX-31107, says he had the green: \"The light was green for me. She's the one who ran it.\"\n10/08/2026 - Police report received. No citation was issued. The officer wrote that each driver says the other ran the light and there were no independent witnesses.\n10/10/2026 - Canvassed nearby businesses. No cameras face the intersection.\n10/14/2026 - Photos show passenger-side damage on the Accord and front damage on the Kia, which fits either driver's account.\n10/30/2026 - Paid $5,600.00 to the insured for repairs, net of the $500 deductible.\n11/02/2026 - Liability disputed. Each driver blames the other and nothing independent breaks the tie.\n",
+  "desk": {
+    "decision": "close",
+    "liability_score": 0.4,
+    "collectability": 0.92,
+    "net_recovery": 1486.8,
+    "days_to_deadline": 1005,
+    "adverse_party_named": true,
+    "proof_of_payment": true,
+    "signals": {
+      "impact_consistent": true,
+      "insured_statement": true,
+      "word_vs_word": true
+    }
+  }
+}
