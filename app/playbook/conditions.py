@@ -13,10 +13,18 @@ VARIABLES: dict[str, str] = {
     "nav_mismatch_bps": "number",
     "max_position_change_pct": "number",
     "disciplinary_event_disclosed": "bool",
+    # Subrogation claims (app.claims): the desk's numbers and the AI cross-check.
+    "liability_score": "number",
+    "net_recovery": "number",
+    "days_to_deadline": "number",
+    "unsupported_signal_count": "number",
+    "adverse_party_cited": "bool",
+    "payment_proof_cited": "bool",
+    "desk_decision": "string",
     "document_type": "string",
 }
 # Context, not evidence: sharing one of these does not make two rules conflict.
-CONTEXT_VARIABLES = frozenset({"document_type"})
+CONTEXT_VARIABLES = frozenset({"document_type", "desk_decision"})
 
 VAGUE_STEMS = (
     "unusual", "suspicio", "review", "abnormal", "anomal", "irregular", "significant", "material",

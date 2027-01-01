@@ -116,6 +116,25 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/verify-chain
 
 A feed can add `-F 'submitted_by=Jo Smith'` to name the person behind a file. It is logged as stated, not verified.
 
+## Subrogation claims
+
+The [Recovery Desk](https://github.com/Ronith2906/subrogation-recovery-engine) uses this service as its trust layer. It posts each claim it scores:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{
+  "claim_id": "CLM-19550", "notes": "...the claim file notes...",
+  "desk": {"decision": "release", "liability_score": 0.95, "collectability": 0.92, "net_recovery": 19938.96,
+           "days_to_deadline": 870, "adverse_party_named": true, "proof_of_payment": true,
+           "signals": {"contractual_indemnity": true, "adverse_admission": true}}}' \
+  http://localhost:8000/claims/assess
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/claims/CLM-19550/latest
+```
+
+- The desk's numbers are logged as caller-supplied. The AI reads the notes and must quote one sentence for each liability signal, the adverse party and the payment; quotes not found in the notes are dropped.
+- A worker compares the desk's signals with what the AI could quote (`unsupported_signal_count`).
+- The `subrogation_claim` playbook (seeded, not approved) sends a release to the Recovery Examiner for an unsupported signal or a missing party or payment quote, and to the Claims Manager inside 30 days of the deadline or at a net of $10,000 or more. Holds and closes are logged, not escalated.
+- `/replay`, `/verify-chain` and `/decisions` work for claims as for documents.
+
 ## Resolving escalations
 
 See your queue, open one item, and decide it:

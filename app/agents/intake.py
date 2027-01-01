@@ -84,9 +84,9 @@ class IntakeResult:
     error: str | None = None
 
 
-def output_schema() -> dict[str, Any]:
+def output_schema(model: type[BaseModel] | None = None) -> dict[str, Any]:
     """Pydantic's schema, with refs inlined and titles dropped."""
-    raw = IntakeOutput.model_json_schema()
+    raw = (model or IntakeOutput).model_json_schema()
     defs = raw.pop("$defs", {})
 
     def walk(node: Any) -> Any:
@@ -121,19 +121,22 @@ def run_intake(text: str, client: Any = None, provider: str = INTAKE_PROVIDER) -
     return check_output(parsed, text, model)
 
 
-def _ask_claude(document: str, client: anthropic.Anthropic | None) -> tuple[str, str]:
+def _ask_claude(
+    document: str, client: anthropic.Anthropic | None, system: str = SYSTEM, schema: dict[str, Any] | None = None,
+    name: str = "intake",
+) -> tuple[str, str]:
     try:
         client = client or anthropic.Anthropic()
         response = client.messages.create(
             model=INTAKE_MODEL,
             max_tokens=16000,
-            system=SYSTEM,
+            system=system,
             messages=[{"role": "user", "content": document}],
             # SDK 0.42 predates output_config, so it goes through extra_body.
             extra_body={
                 "output_config": {
                     "effort": "medium",
-                    "format": {"type": "json_schema", "schema": output_schema()},
+                    "format": {"type": "json_schema", "schema": schema or output_schema()},
                 }
             },
         )
@@ -153,7 +156,10 @@ def _ask_claude(document: str, client: anthropic.Anthropic | None) -> tuple[str,
     return response.model, "".join(b.text for b in response.content if b.type == "text")
 
 
-def _ask_openai(document: str, client: openai.OpenAI | None) -> tuple[str, str]:
+def _ask_openai(
+    document: str, client: openai.OpenAI | None, system: str = SYSTEM, schema: dict[str, Any] | None = None,
+    name: str = "intake",
+) -> tuple[str, str]:
     if client is None and not os.environ.get("OPENAI_API_KEY", "").strip():
         raise _Trouble("OPENAI_API_KEY is not set")
     try:
@@ -161,10 +167,10 @@ def _ask_openai(document: str, client: openai.OpenAI | None) -> tuple[str, str]:
         response = client.responses.create(
             model=INTAKE_MODEL,
             max_output_tokens=32000,  # includes the model's reasoning
-            instructions=SYSTEM,
+            instructions=system,
             input=document,
             reasoning={"effort": "medium"},
-            text={"format": {"type": "json_schema", "name": "intake", "strict": True, "schema": output_schema()}},
+            text={"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema or output_schema()}},
             store=False,  # client documents should not be kept as retrievable responses
         )
     except openai.APIStatusError as exc:

@@ -6,11 +6,13 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import decisions
+from app import claims, decisions
+from app.agents.claim_intake import SIGNALS, run_claim_intake
 from app.agents.intake import run_intake
 from app.agents.workers import position_key
 from app.auth import AUDIT, Refused, may_view, require
@@ -97,6 +99,64 @@ def upload(
         raise HTTPException(
             500, {"message": "processing did not finish; see /replay for what was recorded", "document_id": str(exc.document_id)}
         ) from exc
+
+
+class DeskProposal(BaseModel):
+    """What the Recovery Desk scored. Logged as caller-supplied; the AI checks the signals."""
+
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["release", "hold", "close"]
+    liability_score: Number
+    collectability: Number
+    net_recovery: Number
+    days_to_deadline: Annotated[int, Field(ge=-100_000, le=100_000)] | None
+    adverse_party_named: bool
+    proof_of_payment: bool
+    signals: dict[Literal[SIGNALS], bool]  # type: ignore[valid-type]
+
+
+class ClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    claim_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")]
+    notes: Annotated[str, Field(min_length=1, max_length=50_000)]
+    desk: DeskProposal
+
+
+def get_claim_intake() -> claims.ClaimIntake:
+    return run_claim_intake
+
+
+@router.post("/claims/assess")
+async def assess_claim(
+    request: Request,
+    sessions: Sessions,
+    user: CurrentUser,
+    intake: Annotated[claims.ClaimIntake, Depends(get_claim_intake)],
+) -> dict[str, Any]:
+    raw = await request.body()
+    try:
+        # Decimal, so no score is rounded through a binary float before it is logged.
+        body = ClaimRequest.model_validate(json.loads(raw, parse_float=Decimal))
+    except ValidationError as exc:
+        detail = [{"field": ".".join(map(str, e["loc"])), "problem": e["msg"]} for e in exc.errors()]
+        raise HTTPException(422, detail) from None
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(422, f"invalid JSON: {exc}") from None
+    try:
+        return await run_in_threadpool(claims.assess, sessions, body.model_dump(), intake, user.token_sha256)
+    except PipelineFailed as exc:
+        raise HTTPException(
+            500, {"message": "assessment did not finish; see /replay for what was recorded", "document_id": str(exc.document_id)}
+        ) from exc
+
+
+@router.get("/claims/{claim_id}/latest")
+def latest_claim(claim_id: str, sessions: Sessions, user: CurrentUser) -> dict[str, Any]:
+    with sessions() as session:
+        document_id = claims.latest_claim_document(session, claim_id)
+        if document_id is None or not may_view(session, user, document_id):
+            raise Refused(404, "no assessment for this claim")
+    return {"claim_id": claim_id, "document_id": str(document_id)}
 
 
 @router.get("/replay/{document_id}")
